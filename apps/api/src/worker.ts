@@ -1,25 +1,39 @@
+import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
+import { config } from "./config.js";
 import { db } from "./db/client.js";
+import { drainBlobDeletions, notImplementedProcessor, runOneJob } from "./jobs/runner.js";
 import { logger } from "./logger.js";
+import { LocalBlobStore } from "./storage/blobStore.js";
 
 /**
- * Ingestion worker entrypoint. Milestone (a) only proves the process boots and
- * can reach the database; the DB-backed job queue arrives in milestone (c).
+ * Ingestion worker: polls the DB-backed queue, one job at a time (parsing and
+ * embedding are CPU-bound, so concurrency comes from running more workers).
  */
 let stopping = false;
 process.on("SIGTERM", () => (stopping = true));
 process.on("SIGINT", () => (stopping = true));
 
 async function main() {
-  logger.info("worker started");
+  const blobs = new LocalBlobStore(config.BLOB_DIR);
+  const workerId = `${hostname()}:${process.pid}`;
+  logger.info({ workerId }, "worker started");
+
   while (!stopping) {
-    await sleep(1000);
+    try {
+      await drainBlobDeletions(db, blobs);
+      const worked = await runOneJob({ db, blobs, config, processor: notImplementedProcessor, workerId });
+      if (!worked) await sleep(config.WORKER_POLL_MS);
+    } catch (err) {
+      logger.error({ error: (err as Error)?.name }, "worker loop error");
+      await sleep(config.WORKER_POLL_MS * 5);
+    }
   }
   await db.destroy();
   logger.info("worker stopped");
 }
 
 main().catch((err) => {
-  logger.error({ err: { message: (err as Error).message } }, "worker crashed");
+  logger.error({ error: (err as Error)?.name }, "worker crashed");
   process.exit(1);
 });
