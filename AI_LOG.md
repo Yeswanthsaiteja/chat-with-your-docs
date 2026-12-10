@@ -9,3 +9,9 @@ A truthful record of places where the AI assistant (Claude Code) was wrong, was 
 - **What I did wrong:** corepack was available but pnpm was not installed globally, so I set `P="corepack pnpm@9.15.0"` and ran `$P add …`. The shell is zsh, which does **not** word-split unquoted variables the way bash does. zsh looked for a single command literally named `corepack pnpm@9.15.0`, and every install failed. In the same command, `@app/shared@workspace:*` was unquoted, and zsh treated `*` as a glob ("no matches found").
 - **How it was caught:** the command output showed `command not found: corepack pnpm@9.15.0` and `no matches found`, and `package.json` still had no dependencies.
 - **Fix:** created a tiny `pnpm` shim script (`exec corepack pnpm@9.15.0 "$@"`) on `PATH` and quoted workspace specifiers. The lesson is now in CLAUDE.md: if `pnpm` isn't installed, use `corepack pnpm`.
+
+## 2026-12-10: Milestone (b), a test that read the cookie from the wrong place
+
+- **What I did wrong:** in the "logout revokes the session" test, I tried to capture the session cookie by calling `res.request.getHeader("Cookie")` on a supertest response. I assumed the request object exposed the cookie that supertest's agent had attached. It doesn't, so the "stolen" cookie was an empty string. If the assertion hadn't been there, the test would have "proved" revocation by replaying *no* cookie at all, which would pass whether or not logout worked.
+- **How it was caught:** the guard assertion `expect(stolen).toContain("sid=")` failed on the first run (26/27 passing).
+- **Fix:** the `signUp()` test helper now returns the raw `sid=` cookie taken from the signup response's `Set-Cookie`. The test was also strengthened: it first proves the copied cookie *works* (200 on `/auth/me`), and only then checks it's rejected (401) after logout and that the session row is gone. Without the "works before" step, a broken cookie would make the test pass vacuously.
