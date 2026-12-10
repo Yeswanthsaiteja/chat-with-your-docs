@@ -54,3 +54,21 @@ export async function signUp(app: Express, email = `u-${randomUUID()}@example.te
   if (!cookie) throw new Error("signup did not set a session cookie");
   return { id: res.body.user.id, email, agent, cookie };
 }
+
+// ------------------------------------------------------------------ uploads
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+export const XRW = ["X-Requested-With", "test"] as const;
+
+export async function tempBlobDir(): Promise<string> {
+  return mkdtemp(path.join(tmpdir(), "docchat-blobs-"));
+}
+
+export function upload(user: TestUser, filename: string, data: Buffer | string) {
+  return user.agent
+    .post("/documents")
+    .set(...XRW)
+    .attach("file", Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8"), filename);
+}
