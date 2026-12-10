@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { withUser, type Db } from "../src/db/client.js";
 import { createIngestProcessor } from "../src/ingest/processor.js";
 import { runOneJob } from "../src/jobs/runner.js";
-import { exactTokens, orQueryText, retrieve, tableHeader, type RetrievalOptions } from "../src/retrieval/search.js";
+import { exactTokens, orQueryText, retrieve, tableHeader, wordsOutsideCodes, type RetrievalOptions } from "../src/retrieval/search.js";
 import { LocalBlobStore } from "../src/storage/blobStore.js";
 import { makeLongTablePdf, makeReportPdf } from "./fixtures.js";
 import { appDb, makeApp, ownerDb, signUp, tempBlobDir, testConfig, testEmbedder, upload, type TestUser } from "./helpers.js";
@@ -80,6 +80,20 @@ describe("hybrid retrieval", () => {
     expect(r.chunks[0]!.lexRank).toBe(1);
   });
 
+  it("a figure doesn't vouch for itself: a known figure plus unrelated words stays closed", async () => {
+    // 830,100 is in the report, but nothing else in the question is in any document.
+    const r = await search(alice, "Who won the football World Cup final in 830,100?");
+    expect(r.gate.maxCosine).toBeLessThan(OPTS.minCosine);
+    expect(r.gate.passed).toBe(false);
+    expect(r.chunks).toEqual([]);
+  });
+
+  it("a question made only of a figure still opens the gate on that figure", async () => {
+    const r = await search(alice, "And 830,100?");
+    expect(r.gate.passed).toBe(true);
+    expect(r.chunks[0]!.content).toContain("| Europe | 830,100 |");
+  });
+
   it("hybrid finds an exact code that vector search alone ranks poorly", async () => {
     // 150 near-identical SKU rows split across several table chunks: embeddings can't tell them apart.
     const r = await search(alice, "How many units of SKU-0137?");
@@ -139,5 +153,11 @@ describe("query sanitising", () => {
   it("extracts figures and codes for exact matching", () => {
     expect(exactTokens("Is clause 4.2(b) about $1,250,000 or SKU-0042, in 2025?")).toEqual(["4.2(b)", "$1,250,000", "SKU-0042", "2025"]);
     expect(exactTokens("no numbers here")).toEqual([]);
+  });
+
+  it("separates a question's other words from its figures and codes", () => {
+    expect(wordsOutsideCodes("Who won the 2018 World Cup?")).toBe("Who | won | the | World | Cup");
+    expect(wordsOutsideCodes("How many units of SKU-0137?")).toBe("How | many | units | of");
+    expect(wordsOutsideCodes("830,100?")).toBe("");
   });
 });

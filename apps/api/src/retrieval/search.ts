@@ -64,6 +64,22 @@ export function exactTokens(q: string): string[] {
 }
 
 /**
+ * The OR query over the question's words that are not part of a figure or code. The
+ * "every code matches" gate rule needs one of THESE words to match too: otherwise
+ * "Who won the 2018 World Cup?" passed on any document that mentions 2018, because
+ * the code also counted as its own supporting word (eval O03).
+ */
+export function wordsOutsideCodes(q: string): string {
+  return orQueryText(
+    q
+      .normalize("NFKC")
+      .split(/\s+/)
+      .filter((t) => !/\d/.test(t))
+      .join(" "),
+  );
+}
+
+/**
  * Hybrid retrieval in one round trip, inside the caller's withUser transaction
  * (RLS applies; user_id and the live-version filter are also explicit).
  *  - vector arm: top-N by cosine over bge embeddings (HNSW, iterative scan so filtering doesn't starve it);
@@ -72,7 +88,8 @@ export function exactTokens(q: string): string[] {
  *  - Reciprocal Rank Fusion: score = Σ 1/(k + rank).
  * RRF scores are relative, so the relevance gate uses absolute signals instead:
  * best cosine ≥ τ, or a chunk containing every content word of the question
- * (≥ 2 words), or every exact figure/code plus some query word.
+ * (≥ 2 words), or every exact figure/code plus one of the question's other words
+ * (a question that is only codes, like "And in Q4?", needs the codes alone).
  */
 export async function retrieve(
   tx: Tx,
@@ -84,6 +101,7 @@ export async function retrieve(
   const qvec = toVectorLiteral(await embedder.embedQuery(query));
   const orText = orQueryText(query);
   const codes = exactTokens(query);
+  const otherText = wordsOutsideCodes(query);
   const docFilter = opts.documentIds ? sql`and v.document_id = any(${opts.documentIds}::uuid[])` : sql``;
 
   // Filtered HNSW: keep scanning the graph until enough rows pass the filter.
@@ -115,7 +133,9 @@ export async function retrieve(
     with q as (
       select ${qvec}::vector as v,
              to_tsquery('english', ${orText}) as any_en,
-             plainto_tsquery('english', ${query}) as all_en
+             plainto_tsquery('english', ${query}) as all_en,
+             -- Empty when the question has no words besides its codes (or only stop words): numnode = 0.
+             to_tsquery('english', ${otherText}) as other_en
     ),
     codes as (select phraseto_tsquery('simple', t) as cq from unnest(${codes}::text[]) as t),
     live as (
@@ -135,7 +155,7 @@ export async function retrieve(
              (numnode(q.all_en) > 0 and c.tsv @@ q.all_en) as all_terms,
              (exists (select 1 from codes)
                and not exists (select 1 from codes where not c.tsv_simple @@ codes.cq)
-               and c.tsv @@ q.any_en) as all_codes
+               and (numnode(q.other_en) = 0 or c.tsv @@ q.other_en)) as all_codes
       from chunks c, q
       where c.user_id = ${userId} and c.version_id in (select id from live)
         and (c.tsv @@ q.any_en or exists (select 1 from codes where c.tsv_simple @@ codes.cq))
