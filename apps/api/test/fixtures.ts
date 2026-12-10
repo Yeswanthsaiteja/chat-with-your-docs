@@ -5,48 +5,73 @@ import { crc32, deflateRawSync } from "node:zlib";
  * into the repo and every byte is visible in code.
  */
 
-/** A small but structurally valid PDF with one page per string (Helvetica text). */
-export function makePdf(pages: string[]): Buffer {
+export interface PdfText {
+  x: number;
+  y: number;
+  text: string;
+  size?: number;
+  /** Right-align at x instead of left-aligning (for numeric table columns). */
+  align?: "left" | "right";
+}
+
+/** Approximate Helvetica advance width (good enough to right-align test numbers). */
+export function textWidth(text: string, size: number): number {
+  return text.length * size * 0.5;
+}
+
+/**
+ * A structurally valid PDF where every page is a list of positioned text runs
+ * (Helvetica). Pages with no runs are blank (like a scanned page with no text layer).
+ */
+export function makeLayoutPdf(pages: PdfText[][]): Buffer {
   const objs: string[] = [];
   const pageIds: number[] = [];
-  // 1: catalog, 2: pages, 3: font, then (page, content) pairs
-  let next = 4;
+  let next = 4; // 1: catalog, 2: pages, 3: font
   const pageObjs: string[] = [];
-  for (const text of pages) {
+  for (const items of pages) {
     const pageId = next++;
     const contentId = next++;
     pageIds.push(pageId);
-    const lines = text.split("\n");
-    const ops = lines
-      .map((l, i) => `BT /F1 12 Tf 72 ${720 - i * 16} Td (${l.replace(/([\\()])/g, "\\$1")}) Tj ET`)
+    const ops = items
+      .map((it) => {
+        const size = it.size ?? 11;
+        const x = it.align === "right" ? it.x - textWidth(it.text, size) : it.x;
+        return `BT /F1 ${size} Tf ${x.toFixed(2)} ${it.y.toFixed(2)} Td (${it.text.replace(/([\\()])/g, "\\$1")}) Tj ET`;
+      })
       .join("\n");
     pageObjs.push(
       `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`,
-      `${contentId} 0 obj\n<< /Length ${Buffer.byteLength(ops)} >>\nstream\n${ops}\nendstream\nendobj\n`,
+      `${contentId} 0 obj\n<< /Length ${Buffer.byteLength(ops, "latin1")} >>\nstream\n${ops}\nendstream\nendobj\n`,
     );
   }
   objs.push(`1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`);
   objs.push(`2 0 obj\n<< /Type /Pages /Kids [${pageIds.map((i) => `${i} 0 R`).join(" ")}] /Count ${pageIds.length} >>\nendobj\n`);
-  objs.push(`3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`);
+  objs.push(`3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n`);
   objs.push(...pageObjs);
 
   let body = "%PDF-1.4\n";
   const offsets: number[] = [];
   for (const o of objs) {
-    offsets.push(Buffer.byteLength(body));
+    offsets.push(Buffer.byteLength(body, "latin1"));
     body += o;
   }
-  const xrefAt = Buffer.byteLength(body);
+  const xrefAt = Buffer.byteLength(body, "latin1");
   body += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
-  // Objects were pushed in id order 1..n.
   for (const off of offsets) body += `${String(off).padStart(10, "0")} 00000 n \n`;
   body += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`;
   return Buffer.from(body, "latin1");
 }
 
+/** One page per string; each line of a string is a left-aligned line of 12pt text. */
+export function makePdf(pages: string[]): Buffer {
+  return makeLayoutPdf(pages.map((text) => text.split("\n").map((line, i) => ({ x: 72, y: 720 - i * 16, text: line, size: 12 }))));
+}
+
 export interface ZipEntry {
   name: string;
   data: Buffer;
+  /** Declare this uncompressed size instead of the real one (to simulate a lying zip). */
+  declaredSize?: number;
 }
 
 /** Minimal deflate zip writer (enough for DOCX fixtures and zip-bomb tests). */
@@ -65,7 +90,7 @@ export function makeZip(entries: ZipEntry[]): Buffer {
     local.writeUInt16LE(8, 8); // deflate
     local.writeUInt32LE(crc >>> 0, 14);
     local.writeUInt32LE(comp.length, 18);
-    local.writeUInt32LE(e.data.length, 22);
+    local.writeUInt32LE(e.declaredSize ?? e.data.length, 22);
     local.writeUInt16LE(name.length, 26);
     locals.push(local, name, comp);
 
@@ -77,7 +102,7 @@ export function makeZip(entries: ZipEntry[]): Buffer {
     central.writeUInt16LE(8, 10);
     central.writeUInt32LE(crc >>> 0, 16);
     central.writeUInt32LE(comp.length, 20);
-    central.writeUInt32LE(e.data.length, 24);
+    central.writeUInt32LE(e.declaredSize ?? e.data.length, 24);
     central.writeUInt16LE(name.length, 28);
     central.writeUInt32LE(offset, 42);
     centrals.push(central, name);
@@ -95,14 +120,31 @@ export function makeZip(entries: ZipEntry[]): Buffer {
 
 const xmlEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/** A minimal valid .docx containing the given paragraphs. */
-export function makeDocx(paragraphs: string[]): Buffer {
-  const body = paragraphs.map((p) => `<w:p><w:r><w:t xml:space="preserve">${xmlEscape(p)}</w:t></w:r></w:p>`).join("");
+export type DocxItem = string | { heading: string; level: 1 | 2 | 3 } | { table: string[][] } | { bullet: string };
+
+/** A minimal valid .docx: paragraphs, Word heading styles, bullet-ish items and real <w:tbl> tables. */
+export function makeDocx(items: DocxItem[]): Buffer {
+  const run = (t: string) => `<w:r><w:t xml:space="preserve">${xmlEscape(t)}</w:t></w:r>`;
+  const body = items
+    .map((it) => {
+      if (typeof it === "string") return `<w:p>${run(it)}</w:p>`;
+      if ("heading" in it) return `<w:p><w:pPr><w:pStyle w:val="Heading${it.level}"/></w:pPr>${run(it.heading)}</w:p>`;
+      if ("bullet" in it) return `<w:p><w:pPr><w:pStyle w:val="ListParagraph"/></w:pPr>${run(`- ${it.bullet}`)}</w:p>`;
+      const rows = it.table
+        .map((r) => `<w:tr>${r.map((c) => `<w:tc><w:p>${run(c)}</w:p></w:tc>`).join("")}</w:tr>`)
+        .join("");
+      return `<w:tbl>${rows}</w:tbl>`;
+    })
+    .join("");
+  const headingStyles = [1, 2, 3]
+    .map((n) => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/></w:style>`)
+    .join("");
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   return makeZip([
     {
       name: "[Content_Types].xml",
       data: Buffer.from(
-        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`,
       ),
     },
     {
@@ -112,10 +154,80 @@ export function makeDocx(paragraphs: string[]): Buffer {
       ),
     },
     {
-      name: "word/document.xml",
+      name: "word/_rels/document.xml.rels",
       data: Buffer.from(
-        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`,
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
       ),
     },
+    { name: "word/styles.xml", data: Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${W}>${headingStyles}</w:styles>`) },
+    {
+      name: "word/document.xml",
+      data: Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${body}</w:body></w:document>`),
+    },
   ]);
+}
+
+// ------------------------------------------------------------------ report-style PDFs
+
+const tableRow = (y: number, cells: string[], size = 10): PdfText[] => [
+  { x: 72, y, text: cells[0]!, size },
+  ...cells.slice(1).map((c, k) => ({ x: 300 + k * 110, y, text: c, size, align: "right" as const })),
+];
+
+const withChrome = (n: number, body: PdfText[]): PdfText[] => [
+  { x: 72, y: 770, text: "Acme Corp Annual Report 2025", size: 8 },
+  { x: 300, y: 30, text: `Page ${n}`, size: 8 },
+  ...body,
+];
+
+/**
+ * Three pages: a heading, prose, a captioned table with right-aligned figures,
+ * a table that continues onto page 2 (repeating its header), a second heading,
+ * plus a running header and page-number footer on every page.
+ */
+export function makeReportPdf(): Buffer {
+  return makeLayoutPdf([
+    withChrome(1, [
+      { x: 72, y: 720, text: "1. Financial Summary", size: 16 },
+      { x: 72, y: 690, text: "Revenue grew strongly in all regions during the year, driven by new", size: 10 },
+      { x: 72, y: 676, text: "enterprise contracts and higher renewal rates across the customer base.", size: 10 },
+      { x: 72, y: 650, text: "Table 1: Revenue by region (USD)", size: 10 },
+      ...tableRow(630, ["Region", "Q1", "Q2", "Q3"]),
+      ...tableRow(616, ["North America", "1,250,000", "1,310,500", "1,402,250"]),
+      ...tableRow(602, ["Europe", "830,100", "845,000", "910,700"]),
+      ...tableRow(588, ["Asia Pacific", "412,000", "455,300", "501,900"]),
+      { x: 72, y: 560, text: "Margins improved by 2.1 points year over year.", size: 10 },
+      ...tableRow(100, ["Market", "Q1", "Q2", "Q3"]),
+      ...tableRow(86, ["Latin America", "120,000", "131,000", "140,500"]),
+    ]),
+    withChrome(2, [
+      ...tableRow(740, ["Market", "Q1", "Q2", "Q3"]),
+      ...tableRow(726, ["Middle East", "90,000", "95,500", "99,000"]),
+      { x: 72, y: 690, text: "2. Outlook", size: 16 },
+      { x: 72, y: 660, text: "We expect continued growth next year, with a target of 15 percent.", size: 10 },
+    ]),
+    withChrome(3, [{ x: 72, y: 700, text: "Appendix: definitions and methodology used throughout this report.", size: 10 }]),
+  ]);
+}
+
+/** One page with a single table of `n` data rows (for split tests). */
+export function makeLongTablePdf(n: number): Buffer {
+  const pages: PdfText[][] = [];
+  let page: PdfText[] = [];
+  let y = 720; // below the top 8% margin, where running headers are detected
+  const header = ["SKU", "Units", "Price", "Total"];
+  page.push(...tableRow(y, header));
+  for (let i = 1; i <= n; i++) {
+    y -= 14;
+    if (y < 60) {
+      pages.push(page);
+      page = [];
+      y = 720;
+      page.push(...tableRow(y, header));
+      y -= 14;
+    }
+    page.push(...tableRow(y, [`SKU-${String(i).padStart(4, "0")}`, String(i * 3), `${(i * 1.25).toFixed(2)}`, `${(i * 3 * i * 1.25).toFixed(2)}`]));
+  }
+  pages.push(page);
+  return makeLayoutPdf(pages);
 }
