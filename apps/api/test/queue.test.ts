@@ -4,7 +4,7 @@ import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { withUser, type Db } from "../src/db/client.js";
 import { claimNextJob, PermanentJobError } from "../src/jobs/queue.js";
-import { drainBlobDeletions, notImplementedProcessor, runOneJob, type IngestProcessor } from "../src/jobs/runner.js";
+import { drainBlobDeletions, runOneJob, type IngestProcessor } from "../src/jobs/runner.js";
 import { LocalBlobStore } from "../src/storage/blobStore.js";
 import { appDb, makeApp, ownerDb, signUp, tempBlobDir, testConfig, upload, type TestUser } from "./helpers.js";
 
@@ -153,12 +153,6 @@ describe("ingestion queue and worker runner", () => {
     expect(mid).toEqual({ done: 40, total: 300, unit: "pages" });
     const dto = (await user.agent.get("/documents")).body.documents.find((d: { current: { id: string } }) => d.current.id === versionId);
     expect(dto).toBeDefined();
-  });
-
-  it("the placeholder processor fails clearly instead of pretending the file is ready", async () => {
-    const versionId = await uploadOne();
-    await run(notImplementedProcessor);
-    expect(await versionOf(versionId)).toMatchObject({ status: "failed", status_detail: "Document processing is not available yet." });
   });
 
   it("drains the blob deletion outbox idempotently", async () => {

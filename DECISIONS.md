@@ -94,3 +94,31 @@ Each trade-off, what was chosen, and the alternatives rejected. Newest last.
   - Processors throw `PermanentJobError` for things retrying can't fix (scanned or corrupt files). Its message is user-facing and goes to `status_detail`.
   - Every other error stores only its **class name** in `last_error`, because parser messages can quote document text.
   - Polling (1 s) instead of LISTEN/NOTIFY: simpler, and good enough for one worker.
+
+## D15. Table detection from text geometry (no ruling lines, no ML)
+
+pdfjs gives positioned text runs and no table structure. Lines are grouped by baseline and split into cells at gaps wider than 0.9 em. A **table** is a run of lines whose cells leave the same vertical strips of whitespace (gutters) empty in every line. With only two multi-cell lines, the gutter must be at least 2.5 em, because a narrow gap shared by two lines can occur by chance in loose prose. Supporting rules:
+- Lines with text only in later columns continue the previous row (wrapped cells).
+- Tables that continue on the next page with the same column count are merged, and a repeated header row is dropped.
+- Two long segments either side of the page centre are read as two-column prose, not as a 2-column table.
+
+*Alternatives:* Camelot/Tabula need Python or Java and ruling lines. ML layout models are heavy and slow on CPU. *Trade-off:* tables without clear gutters (very dense, or cells that touch) come out as prose. The cell text is still searchable and quotable; only the grid is lost.
+
+## D16. Running headers/footers are removed by repetition
+
+A line in the top or bottom 8% of the page is removed when its digit-normalised text repeats on at least half the pages (and at least 3). Bare page numbers in the margins are also removed. Lines with 3 or more cells are kept, because a table header repeated at the top of every page looks exactly like a running header. Without this exception it would be stripped, and the cross-page merge handles that header instead.
+
+## D17. Chunks: content is verbatim, the prefix lives only in embed_text
+
+`content` is exactly the document text, because quotes are verified against it. `embed_text` = `Document: name (vN)\nSection: A > B\n\n` + content, and it is what gets embedded and full-text indexed.
+- **Packing:** about 350 tokens per chunk with about 50 tokens of overlap. No overlap across headings, and sections never share a chunk.
+- **Tables:** a table is always its own chunk. A preceding "Table N: …" caption moves into it. A table that is too big is split by rows, and every part repeats the header row and the caption.
+- **Pages:** `page_spans` maps character offsets to pages, so a quote can cite its exact page even in a chunk that crosses a page break.
+
+The token count is an estimate until the embedding tokenizer lands in (e).
+
+## D18. Parsing runs in a resource-limited worker thread
+
+Untrusted files are parsed in a `worker_thread` with a heap cap (1 GB) and a wall-clock timeout (300 s). Hitting either limit marks the document failed, without a retry, and the worker process survives. Only `UnprocessableDocument` messages, which we write ourselves, cross back to the user. Other errors cross only as a class name, because parser messages may quote document text. pdfjs is run with XFA off and font loading disabled, and we never render.
+
+*Not done:* a separate OS process with seccomp, or a container per job. That is stronger isolation, but too much for v1; it is in the README risks.

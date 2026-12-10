@@ -119,12 +119,3 @@ export async function drainBlobDeletions(db: Db, blobs: BlobStore, batch = 50): 
   }
   return rows.length;
 }
-
-/** Placeholder until parsing lands in milestone (d): fail clearly instead of pretending the file is ready. */
-export const notImplementedProcessor: IngestProcessor = async ({ job, blobs, db }) => {
-  const v = await withUser(db, job.user_id, (tx) =>
-    tx.selectFrom("document_versions").select("blob_key").where("id", "=", job.version_id).executeTakeFirst(),
-  );
-  if (!v?.blob_key || !(await blobs.exists(v.blob_key))) throw new Error("BlobMissing");
-  throw new PermanentJobError("Document processing is not available yet.");
-};

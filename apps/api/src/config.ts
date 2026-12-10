@@ -44,6 +44,11 @@ const Env = z.object({
   JOB_MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
   JOB_LOCK_TIMEOUT_S: z.coerce.number().int().positive().default(900),
   WORKER_POLL_MS: z.coerce.number().int().positive().default(1000),
+  // Parsing runs in a worker thread with these limits; exceeding them fails the document, not the worker.
+  PARSE_TIMEOUT_S: z.coerce.number().int().positive().default(300),
+  PARSE_MAX_HEAP_MB: z.coerce.number().int().positive().default(1024),
+  CHUNK_TARGET_TOKENS: z.coerce.number().int().positive().default(350),
+  CHUNK_OVERLAP_TOKENS: z.coerce.number().int().nonnegative().default(50),
 });
 
 export type Config = z.infer<typeof Env>;

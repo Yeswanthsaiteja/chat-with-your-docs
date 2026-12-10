@@ -2,7 +2,8 @@ import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { config } from "./config.js";
 import { db } from "./db/client.js";
-import { drainBlobDeletions, notImplementedProcessor, runOneJob } from "./jobs/runner.js";
+import { createIngestProcessor } from "./ingest/processor.js";
+import { drainBlobDeletions, runOneJob } from "./jobs/runner.js";
 import { logger } from "./logger.js";
 import { LocalBlobStore } from "./storage/blobStore.js";
 
@@ -17,12 +18,13 @@ process.on("SIGINT", () => (stopping = true));
 async function main() {
   const blobs = new LocalBlobStore(config.BLOB_DIR);
   const workerId = `${hostname()}:${process.pid}`;
+  const processor = createIngestProcessor();
   logger.info({ workerId }, "worker started");
 
   while (!stopping) {
     try {
       await drainBlobDeletions(db, blobs);
-      const worked = await runOneJob({ db, blobs, config, processor: notImplementedProcessor, workerId });
+      const worked = await runOneJob({ db, blobs, config, processor, workerId });
       if (!worked) await sleep(config.WORKER_POLL_MS);
     } catch (err) {
       logger.error({ error: (err as Error)?.name }, "worker loop error");
