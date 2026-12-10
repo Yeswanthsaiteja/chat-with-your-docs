@@ -45,3 +45,15 @@ A truthful record of places where the AI assistant (Claude Code) was wrong, was 
 - **What I did wrong:** I wrote the chat auto-scroll as `useEffect(() => ref.current?.scrollIntoView({…}), deps)`. In the browser pane, `scrollIntoView` returns a Promise, so the effect "returned" it. On the next stage change, React called that Promise as the cleanup function and the page crashed (`h is not a function`).
 - **How it was caught:** the TypeScript check and all API tests passed. Only the manual browser check found it: the page died as soon as the first progress stage arrived. The console stack pointed into React's effect commit.
 - **Fix:** braces around the effect body, plus a comment explaining why. A grep found no other effect written as an expression-bodied arrow.
+
+## 2026-12-10: Milestone (g), the UI read the conflict document from the wrong place
+
+- **What I did wrong:** the new-version confirm flow read `error.document` from the 409 body. The API's error handler nests extra data under `error.details`, so the real path is `error.details.document`. The UI would have silently skipped the confirm card when the server (not the preflight) detected the name clash, for example in a race.
+- **How it was caught:** before running anything, I checked the error handler's response shape against the UI code. TypeScript couldn't catch it because the body is parsed as an untyped cast.
+- **Fix:** the UI reads `error.details.document`. The versioning test asserts that exact path, so the contract is pinned on the server side.
+
+## 2026-12-10: Milestone (g), wrong blob path in the first versioning tests
+
+- **What I did wrong:** the new tests checked for files at `<blobDir>/<userId>/<versionId>`, but `LocalBlobStore` stores them under `<blobDir>/objects/`. Three tests failed. In two of them, "file is gone" would have passed for the wrong reason if I hadn't also asserted that the file existed *before* the new version.
+- **How it was caught:** the first run failed on the "exists before" assertion and on `ENOENT` from `readdir`.
+- **Fix:** corrected the path. The before/after pair of assertions stays.

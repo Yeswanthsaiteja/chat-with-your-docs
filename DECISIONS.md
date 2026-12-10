@@ -210,3 +210,35 @@ The answer format is a list of one-sentence claims, so markdown adds nothing wor
 The browser reads the stream with `fetch` because `EventSource` can't POST or send the CSRF header.
 
 The question is saved before the pipeline runs, so a failure leaves a visible question with an error reply rather than losing it. If the client disconnects, the pipeline still finishes and saves; the answer appears on reload.
+
+## D26. New versions: explicit choice, one locked transaction, purge right away
+
+An upload whose name matches an existing document is a **409 `name_conflict`** carrying that document. The user must choose:
+- **Upload as vN+1** (`replaces=<documentId>`). The per-document "New version…" button sends this directly, so a new version doesn't need the same file name.
+- **Keep both** (`keep_separate=true`). The new file becomes `Name (2).ext`.
+
+Guessing from the name alone would silently retire a document the user wanted to keep, so the server never does.
+
+`addVersion` runs in one transaction:
+1. Lock the `documents` row `FOR UPDATE`. This serialises concurrent new versions of the same document.
+2. Re-check for a duplicate under the lock. The client's preflight hash is only advisory.
+3. Retire the live version: set `retired_at`, null `blob_key`, and add the blob to the `blob_deletions` outbox.
+4. Delete the old version's chunks; embeddings live on the chunk rows, so they go too.
+5. Cancel the old version's queued ingestion job.
+6. Insert the new version and its job.
+
+A job already *running* for the old version can't write chunks: the processor re-checks `retired_at` under a row lock before its final transaction. The partial unique index `document_versions_one_live` backstops all of this.
+
+The request drains the outbox right after commit, so the old file is gone when the response arrives. If that fails, the worker retries.
+
+**Consequence:** between upload and the end of v2's ingestion, the document has *nothing* searchable. Questions get "not found" rather than an old answer. That is the requirement ("I can't have answers coming from the old version"), and tests assert it.
+
+Exact duplicates are detected per user against **live** versions. Re-uploading v1's bytes after v2 replaced it is therefore a real v3, because v1's text no longer exists.
+
+## D27. Past answers that cited a replaced version stay, marked "superseded"
+
+When v1 is replaced, earlier answers that quoted v1 keep their claim text and quote snapshot. Their `chunk_id` becomes NULL as the chunk is deleted. The API marks such citations `superseded: true`; the UI shows them struck through, and the source panel explains that the quote is kept only as a record.
+
+The alternative was redacting them as deletion does (D-plan §3). That would erase the record of what the user was told, which they may need. The user replaced the file; they didn't ask for its contents to be forgotten.
+
+New answers can never use v1: its chunks don't exist. *Trade-off:* the quoted v1 sentences survive in old messages. Deleting the document, or the conversation, removes them (milestone h).
