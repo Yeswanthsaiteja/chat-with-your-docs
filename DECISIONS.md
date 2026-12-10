@@ -122,3 +122,40 @@ The token count is an estimate until the embedding tokenizer lands in (e).
 Untrusted files are parsed in a `worker_thread` with a heap cap (1 GB) and a wall-clock timeout (300 s). Hitting either limit marks the document failed, without a retry, and the worker process survives. Only `UnprocessableDocument` messages, which we write ourselves, cross back to the user. Other errors cross only as a class name, because parser messages may quote document text. pdfjs is run with XFA off and font loading disabled, and we never render.
 
 *Not done:* a separate OS process with seccomp, or a container per job. That is stronger isolation, but too much for v1; it is in the README risks.
+
+## D19. Local embeddings, baked into the image, pinned and hash-checked
+
+`Xenova/bge-small-en-v1.5` (384-d, q8 ONNX) runs in-process through `@huggingface/transformers`, with CLS pooling and L2 normalisation as the model card specifies. Queries get bge's retrieval instruction; passages don't. The token counts that size chunks come from the model's own tokenizer, so `embed_text` provably fits the 512-token window (a test asserts it).
+
+At build time, `scripts/fetch-model.mjs`:
+1. downloads a pinned Hugging Face commit;
+2. checks the sha256 of the weights and the tokenizer;
+3. writes them into a plain local layout;
+4. proves the model loads with downloads disabled.
+
+At runtime, `EMBED_ALLOW_REMOTE=false`, so the only external dependency is the Anthropic API, and no document text ever leaves the machine for embedding.
+
+*Alternatives:* a hosted embedding API would give better quality, but it means another key, another processor of user data, and network on the ingest path. *Cost:* about 35 MB in the image and about 0.5 s model load per process. Embedding is about 3 ms per chunk on CPU.
+
+## D20. Hybrid retrieval: one SQL round trip, RRF, lexical arm built for figures and codes
+
+The vector arm (HNSW cosine) and the lexical arm (FTS) each take their top 40 candidates. They are fused with Reciprocal Rank Fusion (k = 60), keeping the top 8. All of it runs in one CTE query, inside `withUser`, with explicit `user_id` and live-version filters as well as RLS. `hnsw.iterative_scan = relaxed_order` stops the per-user filter from starving the HNSW scan.
+
+The lexical arm has two parts:
+- an **OR** of the question's words under `english` stemming. AND would miss whenever the question contains a word the document doesn't, which is almost always. `ts_rank_cd` still rewards chunks that match more of the words;
+- **exact phrase queries** for every token containing a digit (`830,100`, `SKU-0137`, `4.2(b)`), matched against the `simple` tsvector of the raw content. Postgres splits `1,250,000` into `1/250/000`, so `phraseto_tsquery` requires them adjacent and in order.
+
+To prevent tsquery injection, the OR query is assembled only from `[\p{L}\p{N}]+` words. Everything else goes through `plainto`/`phraseto_tsquery` as bound parameters.
+
+A test shows why both arms are needed. In a 150-row SKU table split into several chunks, embeddings can't tell the parts apart: the right part isn't the vector arm's #1, but it is the lexical arm's #1 and the fused #1.
+
+When a retrieved chunk is part of a split table, up to 3 neighbouring parts with the same repeated header are stitched in, so a question about row 41 also sees rows 1–40.
+
+## D21. Relevance gate on absolute signals, not RRF scores
+
+RRF scores are rank-based: the top result always looks "best", even when nothing is relevant. The gate passes if any of these holds:
+- the best cosine is at least 0.6;
+- some chunk contains **every** content word of the question, with at least 2 words;
+- some chunk contains **every** figure or code in the question plus at least one of its words.
+
+The default 0.6 was measured on the test handbook. Six on-topic questions scored 0.64–0.81, and six off-topic questions scored 0.40–0.51. If the gate fails, the answer is "not found" and no LLM call is made. It is a precision filter, not the last line of defence: a question that half-overlaps a document (for example "revenue of Northwind Mongolia", 0.64) still passes, and claim verification in (f) has to cope with that. The threshold will be re-tuned on the eval set.

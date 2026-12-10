@@ -21,3 +21,15 @@ A truthful record of places where the AI assistant (Claude Code) was wrong, was 
 - **What I did wrong:** the parser sandbox runs untrusted files in a `worker_thread`. For the TypeScript-source path (tests and `tsx` dev), I assumed `new Worker("parse-thread.ts", { execArgv: ["--import", "tsx"] })` would register tsx's loader in the thread before its entry file loaded. On Node 22.12 it doesn't: the entry is resolved first.
 - **How it was caught:** the sandbox smoke run failed with an opaque `SandboxTypeError`. I had deliberately reduced sandbox errors to their class name so document text can't leak through error messages. Running the thread directly showed `ERR_UNKNOWN_FILE_EXTENSION ".ts"`.
 - **Fix:** under TypeScript sources, the thread now boots through a three-line JS shim (`eval: true`). The shim imports `tsx/esm/api`, calls `register()`, then imports the `.ts` entry. Production uses the bundled `dist/parse-thread.js` and needs no loader. Side lesson: deliberately opaque errors need a debugging path; keep the raw-thread repro in mind when they fire.
+
+## 2026-12-10: Milestone (d/e), fire-and-forget progress writes raced the final commit
+
+- **What I did wrong:** in (d) I had the ingest processor report parse progress without awaiting the DB write ("it's only progress"). In (e) I did the same for embedding batches.
+- **How it was caught:** the existing ingestion test asserts `progress: null` on a ready version. It failed in (e): the last "5/5 chunks" write landed *after* the transaction that marked the version ready. The UI would have shown a ready document with a stale progress bar. The (d) version had the same race; it was just less likely to lose.
+- **Fix:** progress writes are still not awaited inline, but the processor collects them and awaits all of them before the final transaction.
+
+## 2026-12-10: Milestone (e), wrong assumption about where a pinned model is cached
+
+- **What I did wrong:** I pinned the embedding model to a Hugging Face commit. My checksum script looked for files at `<dir>/<model>/…`, and it passed locally only because that layout already existed from an earlier unpinned download. In a clean Docker build, a pinned download lands in `<dir>/<model>/<revision>/…`, and the build failed.
+- **Second wrong assumption:** I then assumed transformers.js would read that revision cache back when downloads are disabled. It doesn't: an offline load failed with an unhelpful `reading 'tokenizer_config'` error.
+- **Fix:** the fetch script copies the verified files into a plain local-model layout. It then *proves* an offline load works before the image build succeeds, so this failure mode now fails the build instead of the running worker. Lesson: verify build scripts from a clean directory, not my warm local cache.
