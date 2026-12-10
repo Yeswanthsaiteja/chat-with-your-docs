@@ -94,6 +94,20 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
     });
   }
 
+  async function remove(doc: DocumentDto) {
+    if (
+      !window.confirm(
+        `Permanently delete "${doc.name}"?\n\nIts file, text and all ${doc.versionCount} version(s) are erased. Statements in past answers that quoted it are removed too. This can't be undone.`,
+      )
+    )
+      return;
+    setNotice(null);
+    const res = await apiFetch(`/documents/${doc.id}`, { method: "DELETE" });
+    if (!res.ok && res.status !== 404) return setNotice({ kind: "error", text: await errorMessage(res) });
+    setNotice({ kind: "info", text: `Deleted "${doc.name}".` });
+    await load();
+  }
+
   /** "New version…" on a document: the user already said which document this replaces. */
   function onNewVersionOf(doc: DocumentDto, file: File) {
     setConfirm(null);
@@ -214,6 +228,14 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
                     }}
                   />
                 </label>
+                <button
+                  onClick={() => void remove(d)}
+                  disabled={busy}
+                  className="text-xs text-zinc-400 hover:text-red-600 hover:underline disabled:opacity-50"
+                  aria-label={`Delete ${d.name}`}
+                >
+                  Delete
+                </button>
               </div>
             </li>
           ))}

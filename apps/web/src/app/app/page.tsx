@@ -6,6 +6,7 @@ import type { ConversationDto, DocumentDto, UserDto } from "@app/shared";
 import { ChatPanel } from "@/components/ChatPanel";
 import { CitationPanel } from "@/components/CitationPanel";
 import { ConversationList } from "@/components/ConversationList";
+import { DeleteAccountDialog } from "@/components/DeleteAccountDialog";
 import { DocumentsPanel } from "@/components/DocumentsPanel";
 import { apiFetch, postJson } from "@/lib/api";
 
@@ -17,6 +18,7 @@ export default function AppPage() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [documents, setDocuments] = useState<DocumentDto[]>([]);
   const [citationId, setCitationId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     apiFetch("/auth/me")
@@ -75,6 +77,9 @@ export default function AppPage() {
           <button onClick={logout} className="rounded-md border border-zinc-300 px-3 py-1 hover:bg-zinc-50">
             Sign out
           </button>
+          <button onClick={() => setDeleting(true)} className="text-xs text-zinc-400 hover:text-red-600 hover:underline">
+            Delete account
+          </button>
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
@@ -108,6 +113,7 @@ export default function AppPage() {
             </div>
           )}
         </main>
+        {deleting && <DeleteAccountDialog email={user.email} onClose={() => setDeleting(false)} onDeleted={() => router.replace("/signup")} />}
         {citationId && (
           <div className="w-[28rem] shrink-0">
             <CitationPanel citationId={citationId} onClose={() => setCitationId(null)} />

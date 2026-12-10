@@ -38,6 +38,15 @@ export function ChatPanel({ conversationId, documents, onOpenCitation, onChanged
     void load();
   }, [load]);
 
+  // A document deletion can redact answers in this conversation: reload when the document set changes.
+  const docKey = documents.map((d) => d.id).join(",");
+  const lastDocKey = useRef(docKey);
+  useEffect(() => {
+    if (lastDocKey.current === docKey) return;
+    lastDocKey.current = docKey;
+    void load();
+  }, [docKey, load]);
+
   // Braces matter: newer browsers return a Promise from scrollIntoView, and React
   // would call an arrow's return value as the effect's cleanup function.
   useEffect(() => {
@@ -209,6 +218,12 @@ function Message({ m, onOpenCitation }: { m: MessageDto; onOpenCitation: (id: st
         </ul>
       ) : (
         <p className={m.status === "error" ? "text-red-700" : "text-zinc-600"}>{m.content}</p>
+      )}
+      {m.removedClaims > 0 && m.claims.length > 0 && (
+        <p className="mt-2 text-xs text-zinc-500">
+          {m.removedClaims} statement{m.removedClaims === 1 ? " was" : "s were"} removed because {m.removedClaims === 1 ? "its" : "their"} source
+          document was deleted.
+        </p>
       )}
       {m.droppedClaims > 0 && m.claims.length > 0 && (
         <p className="mt-2 text-xs text-zinc-500">
