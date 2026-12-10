@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { withUser, type Db } from "../src/db/client.js";
 import { createIngestProcessor } from "../src/ingest/processor.js";
 import { runOneJob } from "../src/jobs/runner.js";
-import { exactTokens, orQueryText, retrieve, tableHeader, wordsOutsideCodes, type RetrievalOptions } from "../src/retrieval/search.js";
+import { acronyms, exactTokens, orQueryText, retrieve, tableHeader, wordsOutsideCodes, type RetrievalOptions } from "../src/retrieval/search.js";
 import { LocalBlobStore } from "../src/storage/blobStore.js";
 import { makeLongTablePdf, makeReportPdf } from "./fixtures.js";
 import { appDb, makeApp, ownerDb, signUp, tempBlobDir, testConfig, testEmbedder, upload, type TestUser } from "./helpers.js";
@@ -94,6 +94,20 @@ describe("hybrid retrieval", () => {
     expect(r.chunks[0]!.content).toContain("| Europe | 830,100 |");
   });
 
+  it("an acronym the documents contain opens the gate, even when the question's other words aren't there", async () => {
+    // minCosine 0.99 switches the vector rule off, so only a lexical rule can open the gate.
+    const carol = await signUp(app);
+    await add(carol, "glossary.md", "# Glossary\n\nDay rate: the daily fee a customer pays.\n\nLTIF: lost-time injuries per million hours worked.\n");
+    await drain();
+    const strict = { minCosine: 0.99 };
+    const hit = await search(carol, "What does LTIF measure?", strict); // "measure" is in no document
+    expect(hit.gate).toMatchObject({ passed: true, reason: "lexical_acronyms" });
+    expect(hit.chunks.some((c) => c.content.includes("LTIF: lost-time injuries"))).toBe(true);
+    // Every acronym must be there: one missing keeps it closed.
+    expect((await search(carol, "Is LTIF part of the KPI dashboard?", strict)).gate.passed).toBe(false);
+    expect((await search(carol, "What does KPI measure?", strict)).gate.passed).toBe(false);
+  });
+
   it("hybrid finds an exact code that vector search alone ranks poorly", async () => {
     // 150 near-identical SKU rows split across several table chunks: embeddings can't tell them apart.
     const r = await search(alice, "How many units of SKU-0137?");
@@ -159,5 +173,10 @@ describe("query sanitising", () => {
     expect(wordsOutsideCodes("Who won the 2018 World Cup?")).toBe("Who | won | the | World | Cup");
     expect(wordsOutsideCodes("How many units of SKU-0137?")).toBe("How | many | units | of");
     expect(wordsOutsideCodes("830,100?")).toBe("");
+  });
+
+  it("finds acronyms, but not codes, capitalised words or single letters", () => {
+    expect(acronyms("What does LTIF measure, and is EBITDA's margin in the KPI?")).toBe("LTIF EBITDA KPI");
+    expect(acronyms("What was Q4 revenue for SKU-0137 in Bergen? I ask.")).toBe("");
   });
 });

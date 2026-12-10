@@ -26,7 +26,7 @@ export interface RetrievedChunk {
   stitched: boolean;
 }
 
-export type GateReason = "vector" | "lexical_all_terms" | "lexical_codes" | null;
+export type GateReason = "vector" | "lexical_all_terms" | "lexical_codes" | "lexical_acronyms" | null;
 
 export interface RetrievalResult {
   chunks: RetrievedChunk[];
@@ -64,6 +64,24 @@ export function exactTokens(q: string): string[] {
 }
 
 /**
+ * All-caps terms in the question (LTIF, EBITDA, HR), joined for an AND match. An
+ * acronym is about as distinctive as a question term gets, so a chunk containing
+ * every one of them is enough to open the gate, even when the question's other
+ * words aren't in the document: "What does LTIF measure?" against the glossary line
+ * "LTIF: lost-time injuries per million hours worked" (D38). Tokens with digits are
+ * codes (exactTokens), not acronyms. English stop words ("US") drop out in SQL.
+ */
+export function acronyms(q: string): string {
+  const out = new Set<string>();
+  for (const raw of q.normalize("NFKC").split(/\s+/)) {
+    if (/\d/.test(raw)) continue; // a code like SKU-0137, not an acronym
+    const t = raw.replace(/^[^\p{L}]+|(?:['’]s)?[^\p{L}]*$/gu, "");
+    if (/^[A-Z]{2,10}$/.test(t)) out.add(t);
+  }
+  return [...out].slice(0, 8).join(" ");
+}
+
+/**
  * The OR query over the question's words that are not part of a figure or code. The
  * "every code matches" gate rule needs one of THESE words to match too: otherwise
  * "Who won the 2018 World Cup?" passed on any document that mentions 2018, because
@@ -89,7 +107,8 @@ export function wordsOutsideCodes(q: string): string {
  * RRF scores are relative, so the relevance gate uses absolute signals instead:
  * best cosine ≥ τ, or a chunk containing every content word of the question
  * (≥ 2 words), or every exact figure/code plus one of the question's other words
- * (a question that is only codes, like "And in Q4?", needs the codes alone).
+ * (a question that is only codes, like "And in Q4?", needs the codes alone),
+ * or a chunk containing every acronym in the question.
  */
 export async function retrieve(
   tx: Tx,
@@ -102,6 +121,7 @@ export async function retrieve(
   const orText = orQueryText(query);
   const codes = exactTokens(query);
   const otherText = wordsOutsideCodes(query);
+  const acronymText = acronyms(query);
   const docFilter = opts.documentIds ? sql`and v.document_id = any(${opts.documentIds}::uuid[])` : sql``;
 
   // Filtered HNSW: keep scanning the graph until enough rows pass the filter.
@@ -117,6 +137,7 @@ export async function retrieve(
     max_cosine: number | null;
     any_all_terms: boolean;
     any_all_codes: boolean;
+    any_all_acronyms: boolean;
     en_nodes: number;
     version_id: string;
     document_id: string;
@@ -135,7 +156,8 @@ export async function retrieve(
              to_tsquery('english', ${orText}) as any_en,
              plainto_tsquery('english', ${query}) as all_en,
              -- Empty when the question has no words besides its codes (or only stop words): numnode = 0.
-             to_tsquery('english', ${otherText}) as other_en
+             to_tsquery('english', ${otherText}) as other_en,
+             plainto_tsquery('english', ${acronymText}) as acro_en
     ),
     codes as (select phraseto_tsquery('simple', t) as cq from unnest(${codes}::text[]) as t),
     live as (
@@ -155,7 +177,8 @@ export async function retrieve(
              (numnode(q.all_en) > 0 and c.tsv @@ q.all_en) as all_terms,
              (exists (select 1 from codes)
                and not exists (select 1 from codes where not c.tsv_simple @@ codes.cq)
-               and (numnode(q.other_en) = 0 or c.tsv @@ q.other_en)) as all_codes
+               and (numnode(q.other_en) = 0 or c.tsv @@ q.other_en)) as all_codes,
+             (numnode(q.acro_en) > 0 and c.tsv @@ q.acro_en) as all_acronyms
       from chunks c, q
       where c.user_id = ${userId} and c.version_id in (select id from live)
         and (c.tsv @@ q.any_en or exists (select 1 from codes where c.tsv_simple @@ codes.cq))
@@ -163,7 +186,7 @@ export async function retrieve(
       limit ${opts.candidates}
     ),
     rv as (select id, dist, row_number() over (order by dist) as r from vec),
-    rl as (select id, all_terms, all_codes, row_number() over (order by lr desc) as r from lex),
+    rl as (select id, all_terms, all_codes, all_acronyms, row_number() over (order by lr desc) as r from lex),
     fused as (
       select coalesce(rv.id, rl.id) as id,
              1 - rv.dist as cosine,
@@ -172,11 +195,12 @@ export async function retrieve(
              coalesce(1.0 / (${opts.rrfK} + rv.r), 0) + coalesce(1.0 / (${opts.rrfK} + rl.r), 0) as score,
              max(1 - rv.dist) over () as max_cosine,
              coalesce(bool_or(rl.all_terms) over (), false) as any_all_terms,
-             coalesce(bool_or(rl.all_codes) over (), false) as any_all_codes
+             coalesce(bool_or(rl.all_codes) over (), false) as any_all_codes,
+             coalesce(bool_or(rl.all_acronyms) over (), false) as any_all_acronyms
       from rv full outer join rl on rv.id = rl.id
     )
     select f.id, f.cosine::float8 as cosine, f.vec_rank::int as vec_rank, f.lex_rank::int as lex_rank,
-           f.score::float8 as score, f.max_cosine::float8 as max_cosine, f.any_all_terms, f.any_all_codes,
+           f.score::float8 as score, f.max_cosine::float8 as max_cosine, f.any_all_terms, f.any_all_codes, f.any_all_acronyms,
            (select numnode(all_en) from q)::int as en_nodes,
            c.version_id, v.document_id, d.display_name as doc_name, v.version_no, c.ordinal, c.kind,
            c.heading_path, c.page_start, c.page_end, c.page_spans, c.content
@@ -199,7 +223,9 @@ export async function retrieve(
         ? "lexical_all_terms"
         : r0.any_all_codes
           ? "lexical_codes"
-          : null;
+          : r0.any_all_acronyms
+            ? "lexical_acronyms"
+            : null;
 
   const chunks: RetrievedChunk[] = rows.rows.map((r) => ({
     id: r.id,
