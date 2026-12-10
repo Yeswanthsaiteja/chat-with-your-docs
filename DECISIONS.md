@@ -242,3 +242,41 @@ When v1 is replaced, earlier answers that quoted v1 keep their claim text and qu
 The alternative was redacting them as deletion does (D-plan §3). That would erase the record of what the user was told, which they may need. The user replaced the file; they didn't ask for its contents to be forgotten.
 
 New answers can never use v1: its chunks don't exist. *Trade-off:* the quoted v1 sentences survive in old messages. Deleting the document, or the conversation, removes them (milestone h).
+
+## D28. Deleting a document removes whole statements, not just their citations
+
+`DELETE /documents/:id` runs one transaction:
+1. Lock the document and its versions.
+2. Add every version's blob to the outbox.
+3. Delete **every past answer statement that cited the document**.
+4. Drop the id from conversation scopes.
+5. Delete the document. FK cascades remove its versions, chunks (with their embeddings), ingestion jobs and remaining citations.
+
+The outbox is drained before the 204, so files are gone when the response arrives.
+
+A statement that cited the deleted document *and* another one is still removed whole. Its wording may paraphrase the deleted text, and keeping it with only the surviving citation would show the user a claim the remaining source may not support.
+
+How the UI reflects it:
+- An answer left with no statements becomes `redacted` and shows a fixed "removed because its source document was deleted" line.
+- A partly affected answer shows "N statements were removed…" (`meta.removed_claims`, a count only).
+- The user's own questions stay: they are the user's words, not document content.
+
+A conversation scoped only to deleted documents keeps an **empty** scope, so it searches nothing. Silently widening it to "all documents" would answer from files the user didn't pick.
+
+**Races:**
+- The answer pipeline saves citations under `FOR SHARE` on the cited versions, and deletion takes `FOR UPDATE`, so an answer finishing during a delete either lands first and is then redacted, or re-checks and drops the citation. A test deletes mid-answer.
+- A new-version upload that races a delete gets a 404, and its stored file is removed.
+
+## D29. Account deletion: password re-entry, cascade, outbox, no empty folder left
+
+`DELETE /auth/account` requires the current password and is limited to 5 attempts per 15 minutes per account. A wrong password is a 403; this isn't a cross-tenant lookup, so the 404 rule doesn't apply. The UI also asks the user to type "delete".
+
+In one transaction:
+1. Queue every blob of the user's versions in the outbox.
+2. Delete the `users` row. FK cascades reach every tenant table and `ingestion_jobs`.
+
+After commit the outbox is drained, the user's now-empty storage folder is removed (`rmdir`, never recursive), and the session cookie is cleared. Sessions were deleted by the cascade, so a copied cookie is dead too. The email can be used to sign up again.
+
+Tests check every `TENANT_TABLES` entry, plus jobs, the outbox and the filesystem, for zero rows or files belonging to the user. Another user's data is checked to be untouched.
+
+*Not covered:* Postgres WAL/backups and filesystem-level recovery. The README will say so.

@@ -57,3 +57,21 @@ A truthful record of places where the AI assistant (Claude Code) was wrong, was 
 - **What I did wrong:** the new tests checked for files at `<blobDir>/<userId>/<versionId>`, but `LocalBlobStore` stores them under `<blobDir>/objects/`. Three tests failed. In two of them, "file is gone" would have passed for the wrong reason if I hadn't also asserted that the file existed *before* the new version.
 - **How it was caught:** the first run failed on the "exists before" assertion and on `ENOENT` from `readdir`.
 - **Fix:** corrected the path. The before/after pair of assertions stays.
+
+## 2026-12-10: Milestone (h), an empty storage folder outlived the deleted account
+
+- **What I did wrong:** account deletion removed every file through the outbox, but left `objects/<userId>/` behind as an empty directory. No content leaked, but a folder named with the deleted user's id stayed on disk, which isn't "gone". My first test only counted files in that folder, so an empty folder passed.
+- **How it was caught:** after deleting the test account in the browser, I listed the dev stack's blob folders and matched each against the `users` table. One had zero files and no user.
+- **Fix:** `BlobStore.removeOwner(userId)` (`rmdir`, not recursive, so it never bypasses the outbox) runs after the drain. The test now asserts the folder doesn't exist. I removed the leftover dev folder by hand.
+
+## 2026-12-10: Milestone (h), the leftover-content search wasn't scoped to the user under test
+
+- **What I did wrong:** the deletion tests search all text columns for a unique marker from the deleted document. The first version searched the whole database, so the account test failed on chunks owned by *other* test users who had uploaded the same fixture.
+- **How it was caught:** one failing test reported `chunks` while its per-table user counts were all zero, which pointed to someone else's rows.
+- **Fix:** the search is scoped to the user under test. Isolation between users is proved separately by the per-table counts and the bystander-user checks.
+
+## 2026-12-10: Milestone (h), a `confirm` state variable shadowed `window.confirm`
+
+- **What I did wrong:** the delete handler in `DocumentsPanel` called `confirm(...)`, but the component already has a `confirm` state variable for the new-version card.
+- **How it was caught:** TypeScript ("not callable") before anything ran.
+- **Fix:** call `window.confirm` explicitly.
