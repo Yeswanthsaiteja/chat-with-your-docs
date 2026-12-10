@@ -12,7 +12,8 @@
     "dev:api": "pnpm --filter @app/api dev",
     "dev:worker": "pnpm --filter @app/api dev:worker",
     "dev:web": "pnpm --filter @app/web dev",
-    "migrate": "pnpm --filter @app/api migrate"
+    "migrate": "pnpm --filter @app/api migrate",
+    "eval": "pnpm --filter @app/api exec tsx ../../eval/run.ts"
   },
   "devDependencies": {
     "typescript": "~5"

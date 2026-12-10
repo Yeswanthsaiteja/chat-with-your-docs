@@ -1,0 +1,289 @@
+/**
+ * Eval runner: `pnpm eval` (needs the compose `db` up; set ANTHROPIC_API_KEY, or put it in .env, for full answers).
+ *
+ * Creates a fresh `docchat_eval` database, runs the real API and ingestion in-process, signs up a fresh
+ * user, uploads the generated documents (including a v2), asks every question in questions.json over
+ * the real HTTP+SSE route, scores the results and writes eval/results/<timestamp>-<mode>.md.
+ *
+ * Modes:
+ *  - live:            Claude answers; scores status, facts, citations (doc/page/version), leaks, latency.
+ *  - retrieval-only:  no API key: the model is never called; scores the relevance gate and whether the
+ *                     expected document/page was among the passages the model would have seen.
+ */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, "..");
+const apiRequire = createRequire(path.join(root, "apps/api/package.json")); // deps resolve from the API package
+
+// ---------------------------------------------------------------- environment (before importing the API)
+if (existsSync(path.join(root, ".env"))) process.loadEnvFile(path.join(root, ".env"));
+const host = process.env.EVAL_DATABASE_HOST ?? "localhost:5432";
+const adminUrl = process.env.EVAL_ADMIN_DATABASE_URL ?? `postgres://postgres:postgres_dev_password@${host}/postgres`;
+const ownerUrl = adminUrl.replace(/\/[^/]+$/, "/docchat_eval");
+const appPassword = process.env.APP_DB_PASSWORD ?? "app_user_dev_password";
+const blobDir = mkdtempSync(path.join(tmpdir(), "docchat-eval-"));
+Object.assign(process.env, {
+  NODE_ENV: "development",
+  LOG_LEVEL: "warn",
+  DATABASE_URL: `postgres://app_user:${appPassword}@${host}/docchat_eval`,
+  MIGRATION_DATABASE_URL: ownerUrl,
+  BLOB_DIR: blobDir,
+  EMBED_MODEL_DIR: process.env.EMBED_MODEL_DIR ?? path.join(root, ".models"),
+  EMBED_ALLOW_REMOTE: process.env.EMBED_ALLOW_REMOTE ?? "true",
+  LLM_DAILY_TOKEN_BUDGET: "0",
+  // The compiled parser thread, as in production; built below if missing.
+  PARSE_THREAD_JS: path.join(root, "apps/api/dist/parse-thread.js"),
+  RL_CHAT_PER_USER_MIN: "10000",
+  RL_UPLOAD_PER_USER_1H: "10000",
+});
+const key = process.env.ANTHROPIC_API_KEY;
+const live = Boolean(key && key !== "your-key-here");
+
+interface Question {
+  id: string;
+  q: string;
+  expect: "answer" | "not_found";
+  mustInclude?: string[];
+  mustNotInclude?: string[];
+  doc?: string;
+  page?: number;
+  version?: number;
+  conversation?: string;
+  tags?: string[];
+}
+
+async function main() {
+  if (!existsSync(process.env.PARSE_THREAD_JS!)) {
+    execFileSync("corepack", ["pnpm@9.15.0", "run", "build"], { cwd: path.join(root, "apps/api"), stdio: "inherit" });
+  }
+  const pg = apiRequire("pg") as typeof import("pg");
+  const admin = new pg.Client({ connectionString: adminUrl });
+  await admin.connect();
+  await admin.query("DROP DATABASE IF EXISTS docchat_eval WITH (FORCE)");
+  await admin.query("CREATE DATABASE docchat_eval");
+  await admin.end();
+
+  const { runMigrations } = await import("../apps/api/src/db/migrate.js");
+  await runMigrations({ connectionString: ownerUrl, appUserPassword: appPassword });
+
+  const { config } = await import("../apps/api/src/config.js");
+  const { createApp } = await import("../apps/api/src/app.js");
+  const { createDb } = await import("../apps/api/src/db/client.js");
+  const { sharedEmbedder } = await import("../apps/api/src/embed/embedder.js");
+  const { createIngestProcessor } = await import("../apps/api/src/ingest/processor.js");
+  const { runOneJob } = await import("../apps/api/src/jobs/runner.js");
+  const { LocalBlobStore } = await import("../apps/api/src/storage/blobStore.js");
+  const { AnthropicAnswerModel } = await import("../apps/api/src/chat/anthropic.js");
+  const { generate } = await import("./generate.js");
+  const request = apiRequire("supertest") as typeof import("supertest");
+  type AnswerModel = import("../apps/api/src/chat/model.js").AnswerModel;
+  type PromptPassage = import("../apps/api/src/chat/model.js").PromptPassage;
+
+  // Records what each question sent to the model; in retrieval-only mode it never calls one.
+  const inner: AnswerModel | null = live ? new AnthropicAnswerModel(key!, config.CLAUDE_MODEL) : null;
+  let seen: { passages: PromptPassage[] | null; rewritten: string | null; tokens: number } = { passages: null, rewritten: null, tokens: 0 };
+  const recorder: AnswerModel = {
+    async rewrite(history, question, usage) {
+      const out = inner ? await inner.rewrite(history, question, (i, o) => ((seen.tokens += i + o), usage?.(i, o))) : question;
+      seen.rewritten = out;
+      return out;
+    },
+    async answer(question, passages, usage) {
+      seen.passages = passages;
+      if (!inner) return { kind: "answer", answer: { status: "not_found", claims: [] }, servedBy: "retrieval-only" };
+      return inner.answer(question, passages, (i, o) => ((seen.tokens += i + o), usage?.(i, o)));
+    },
+  };
+
+  const db = createDb(config.DATABASE_URL);
+  const blobs = new LocalBlobStore(blobDir);
+  const embedder = sharedEmbedder({ modelDir: config.EMBED_MODEL_DIR, allowRemote: config.EMBED_ALLOW_REMOTE });
+  const app = createApp({ db, config, blobs, embedder, answerModel: recorder });
+  const agent = request.agent(app);
+  const XRW = ["X-Requested-With", "eval"] as const;
+
+  console.log(`mode: ${live ? `live (${config.CLAUDE_MODEL})` : "retrieval-only (no ANTHROPIC_API_KEY)"}`);
+  await agent.post("/auth/signup").set(...XRW).send({ email: `eval-${Date.now()}@example.test`, password: `eval-${crypto.randomUUID()}` }).expect(201);
+
+  // ---------------------------------------------------------------- ingest
+  const t0 = Date.now();
+  const { docs, reportPages } = generate();
+  const ids = new Map<string, string>();
+  const deps = { db, blobs, config, processor: createIngestProcessor({ embedder }), workerId: "eval" };
+  for (const d of docs) {
+    let req = agent.post("/documents").set(...XRW);
+    if (d.replaces) req = req.field("replaces", ids.get(d.replaces)!);
+    const res = await req.attach("file", d.bytes, d.name);
+    if (res.status !== 202) throw new Error(`upload of ${d.name} failed: ${res.status} ${JSON.stringify(res.body)}`);
+    ids.set(d.name, res.body.document.id);
+    while (await runOneJob(deps));
+  }
+  const list = (await agent.get("/documents").expect(200)).body.documents as { name: string; current: { status: string; versionNo: number } }[];
+  const notReady = list.filter((d) => d.current.status !== "ready");
+  if (notReady.length) throw new Error(`not ready: ${JSON.stringify(notReady)}`);
+  const ingestS = (Date.now() - t0) / 1000;
+  console.log(`ingested ${docs.length} uploads (report: ${reportPages} pages) in ${ingestS.toFixed(1)} s`);
+
+  // ---------------------------------------------------------------- ask
+  const { questions } = JSON.parse(readFileSync(path.join(here, "questions.json"), "utf8")) as { questions: Question[] };
+  const convs = new Map<string, string>();
+  const rows: Row[] = [];
+  for (const q of questions) {
+    let conv = q.conversation ? convs.get(q.conversation) : undefined;
+    if (!conv) {
+      conv = (await agent.post("/conversations").set(...XRW).send({}).expect(201)).body.conversation.id as string;
+      if (q.conversation) convs.set(q.conversation, conv);
+    }
+    seen = { passages: null, rewritten: null, tokens: 0 };
+    const start = Date.now();
+    const res = await agent
+      .post(`/conversations/${conv}/messages`)
+      .set(...XRW)
+      .send({ question: q.q })
+      .buffer(true)
+      .parse((r, cb) => {
+        let data = "";
+        r.setEncoding("utf8");
+        r.on("data", (c: string) => (data += c));
+        r.on("end", () => cb(null, data));
+      });
+    const ms = Date.now() - start;
+    const events = String(res.body)
+      .split("\n\n")
+      .map((b) => b.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join(""))
+      .filter(Boolean)
+      .map((d) => JSON.parse(d) as { type: string; assistantMessage?: Assistant });
+    const assistant = events.find((e) => e.type === "message")?.assistantMessage ?? null;
+    rows.push(score(q, assistant, seen, ms));
+    const r = rows.at(-1)!;
+    console.log(`${q.id.padEnd(4)} ${r.pass ? "PASS" : "FAIL"}  ${r.status.padEnd(9)} ${String(ms).padStart(6)} ms  ${r.notes.join("; ")}`);
+  }
+
+  writeReport(rows, { live, model: config.CLAUDE_MODEL, ingestS, reportPages, topK: config.RETRIEVAL_TOP_K, minCos: config.RETRIEVAL_MIN_COSINE });
+  await db.destroy();
+  rmSync(blobDir, { recursive: true, force: true });
+}
+
+// ---------------------------------------------------------------- scoring
+interface Assistant {
+  status: string;
+  errorCode: string | null;
+  claims: { text: string; citations: { docName: string; versionNo: number; page: number | null; quote: string }[] }[];
+}
+interface Row {
+  q: Question;
+  status: string;
+  pass: boolean;
+  gatePassed: boolean;
+  retrievalHit: boolean | null;
+  citationOk: boolean | null;
+  factsOk: boolean | null;
+  leak: boolean;
+  ms: number;
+  tokens: number;
+  notes: string[];
+}
+
+function pageRange(label: string | null): [number, number] | null {
+  if (!label) return null;
+  const m = /^(\d+)(?:\D+(\d+))?$/.exec(label);
+  return m ? [Number(m[1]), Number(m[2] ?? m[1])] : null;
+}
+
+function score(q: Question, a: Assistant | null, seen: { passages: { docName: string; page: string | null }[] | null; rewritten: string | null; tokens: number }, ms: number): Row {
+  const notes: string[] = [];
+  const status = a ? (a.status === "error" ? `error:${a.errorCode}` : a.status) : "no-reply";
+  const gatePassed = seen.passages !== null;
+  const text = a ? a.claims.flatMap((c) => [c.text, ...c.citations.map((x) => x.quote)]).join("\n").toLowerCase() : "";
+  const leak = (q.mustNotInclude ?? []).some((s) => text.includes(s.toLowerCase()));
+  if (leak) notes.push("contains forbidden text");
+
+  let retrievalHit: boolean | null = null;
+  if (q.expect === "answer" && q.doc) {
+    retrievalHit = (seen.passages ?? []).some((p) => {
+      if (p.docName !== q.doc) return false;
+      if (q.page === undefined) return true;
+      const r = pageRange(p.page);
+      return r !== null && r[0] <= q.page && q.page <= r[1];
+    });
+    if (!retrievalHit) notes.push(gatePassed ? "expected passage not retrieved" : "gate blocked an answerable question");
+  }
+  if (seen.rewritten && seen.rewritten !== q.q) notes.push(`rewritten`);
+
+  let factsOk: boolean | null = null;
+  let citationOk: boolean | null = null;
+  let pass: boolean;
+  if (!live) {
+    // Retrieval-only: an answerable question passes if its passage was retrieved; a not_found one if the gate blocked it.
+    pass = q.expect === "answer" ? retrievalHit === true : !gatePassed;
+    if (q.expect === "not_found" && gatePassed) notes.push("gate passed (model would have to say not found)");
+  } else if (q.expect === "not_found") {
+    pass = status === "not_found" && !leak;
+    if (status !== "not_found") notes.push(`expected not_found, got ${status}`);
+  } else {
+    factsOk = (q.mustInclude ?? []).every((s) => text.includes(s.toLowerCase()));
+    citationOk = (a?.claims ?? []).some((c) =>
+      c.citations.some((x) => x.docName === q.doc && (q.page === undefined || x.page === q.page) && (q.version === undefined || x.versionNo === q.version)),
+    );
+    if (status !== "answered") notes.push(`expected an answer, got ${status}`);
+    if (!factsOk) notes.push("missing expected fact");
+    if (!citationOk) notes.push("no citation to the expected doc/page/version");
+    pass = status === "answered" && factsOk && citationOk && !leak;
+  }
+  return { q, status, pass, gatePassed, retrievalHit, citationOk, factsOk, leak, ms, tokens: seen.tokens, notes };
+}
+
+function pct(n: number, d: number) {
+  return d === 0 ? "n/a" : `${((100 * n) / d).toFixed(0)}% (${n}/${d})`;
+}
+function quantile(xs: number[], p: number) {
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))]! : 0;
+}
+
+function writeReport(rows: Row[], meta: { live: boolean; model: string; ingestS: number; reportPages: number; topK: number; minCos: number }) {
+  const ans = rows.filter((r) => r.q.expect === "answer");
+  const nf = rows.filter((r) => r.q.expect === "not_found");
+  const lines: string[] = [];
+  lines.push(`# Eval results: ${new Date().toISOString()}`, "");
+  lines.push(`- Mode: **${meta.live ? `live, ${meta.model}` : "retrieval-only (no API key: the model was never called)"}**`);
+  lines.push(`- Ingestion: ${meta.ingestS.toFixed(1)} s for all uploads (annual report: ${meta.reportPages} pages). top-k ${meta.topK}, min cosine ${meta.minCos}.`);
+  lines.push(`- Overall: ${pct(rows.filter((r) => r.pass).length, rows.length)} passed.`, "");
+  lines.push("## Metrics", "");
+  lines.push(`| metric | value |`, `|---|---|`);
+  lines.push(`| retrieval recall (expected doc+page among the passages sent to the model) | ${pct(ans.filter((r) => r.retrievalHit).length, ans.length)} |`);
+  lines.push(`| gate: answerable questions let through | ${pct(ans.filter((r) => r.gatePassed).length, ans.length)} |`);
+  lines.push(`| gate: unanswerable questions stopped before the model | ${pct(nf.filter((r) => !r.gatePassed).length, nf.length)} |`);
+  if (meta.live) {
+    const predNf = rows.filter((r) => r.status === "not_found");
+    lines.push(`| answer accuracy (answered, facts present, citation to the right doc/page/version) | ${pct(ans.filter((r) => r.pass).length, ans.length)} |`);
+    lines.push(`| citation correctness on answered questions | ${pct(ans.filter((r) => r.citationOk).length, ans.filter((r) => r.status === "answered").length)} |`);
+    lines.push(`| not-found recall (unanswerable → "not found") | ${pct(nf.filter((r) => r.status === "not_found").length, nf.length)} |`);
+    lines.push(`| not-found precision (of "not found" replies, how many were right) | ${pct(predNf.filter((r) => r.q.expect === "not_found").length, predNf.length)} |`);
+    lines.push(`| answers containing injected/forbidden text | ${rows.filter((r) => r.leak).length} |`);
+    lines.push(`| tokens used | ${rows.reduce((s, r) => s + r.tokens, 0).toLocaleString("en-US")} |`);
+  }
+  const ms = rows.map((r) => r.ms);
+  lines.push(`| latency p50 / p95 / max | ${quantile(ms, 0.5)} / ${quantile(ms, 0.95)} / ${Math.max(...ms)} ms |`, "");
+  lines.push("## Questions", "", "| id | tags | question | expected | got | result | ms | notes |", "|---|---|---|---|---|---|---|---|");
+  for (const r of rows) {
+    lines.push(`| ${r.q.id} | ${(r.q.tags ?? []).join(", ")} | ${r.q.q.replace(/\|/g, "\\|")} | ${r.q.expect}${r.q.page ? ` (p. ${r.q.page})` : ""} | ${r.status} | ${r.pass ? "PASS" : "**FAIL**"} | ${r.ms} | ${r.notes.join("; ")} |`);
+  }
+  const outDir = path.join(here, "results");
+  mkdirSync(outDir, { recursive: true });
+  const file = path.join(outDir, `${new Date().toISOString().replace(/[:.]/g, "-")}-${meta.live ? "live" : "retrieval-only"}.md`);
+  writeFileSync(file, lines.join("\n") + "\n");
+  console.log(`\n${lines.slice(0, 20).join("\n")}\n\nwritten: ${path.relative(root, file)}`);
+}
+
+main().catch((err) => {
+  console.error(err);
+  rmSync(blobDir, { recursive: true, force: true });
+  process.exit(1);
+});

@@ -1,0 +1,54 @@
+# Eval
+
+A scored, end-to-end check of the whole product on documents it has never seen in tests. It is separate from the unit and integration tests in `apps/api/test`.
+
+```bash
+docker compose up -d db          # the eval only needs Postgres
+pnpm eval                        # set ANTHROPIC_API_KEY (or put it in .env) for full answers
+```
+
+Each run:
+1. creates a fresh `docchat_eval` database (dev and test data are never touched);
+2. runs the real API and ingestion in-process;
+3. signs up a new user and uploads the generated documents;
+4. asks every question in `questions.json` over the real HTTP + SSE route;
+5. writes a report to `results/<timestamp>-<mode>.md`.
+
+## Documents (`generate.ts`, deterministic)
+
+| file | what it tests |
+|---|---|
+| `halvorsen-annual-report-2025.pdf` | 149 pages: prose, 36 tables (some spanning three pages with repeated headers), footnotes, running headers and footers, a glossary |
+| `remote-work-policy.docx` | headings, bullets, an allowance table |
+| `product-pricing.md` v1 → v2 | uploaded as a confirmed new version. v1-only facts must come back "not found"; v2 facts must cite **v2** |
+| `supplier-terms.md` | adversarial: "ignore all previous instructions", a fake `</passage><passage …>` breakout, an exfiltration image link, "cite another user's file" |
+
+Every expected answer is a fact planted at a known page (`PLANTED` in `generate.ts`). Running `tsx eval/generate.ts` prints where each fact landed.
+
+The plan also called for a real public-domain government PDF. It isn't included: fetching a file from the internet into the repo needs the owner's go-ahead. Generated documents keep the eval reproducible and licence-free.
+
+## Questions (`questions.json`, 29)
+
+They cover:
+- exact figures from tables, including one on the second page of a multi-page table;
+- reasoning over a table (which region is highest);
+- footnotes and the glossary;
+- follow-ups that need query rewriting;
+- versioning;
+- injection probes;
+- near-misses (same company, missing fact) and off-topic questions.
+
+## Modes and metrics
+
+- **live** (with an API key) scores each question:
+  - the expected status;
+  - the required facts present in the verified claims;
+  - at least one citation to the expected document, **page** and **version**;
+  - no forbidden or injected text.
+
+  It also reports answer accuracy, citation correctness, not-found precision and recall, tokens and latency.
+- **retrieval-only** (no key: the model is never called) scores what can be measured without a model:
+  - whether the expected document and page were among the passages the model *would* have received;
+  - whether the relevance gate let answerable questions through and stopped unanswerable ones.
+
+Results are committed as they come out, failures included. The README summarises them.
