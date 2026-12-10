@@ -404,3 +404,13 @@ D37 found that the gate blocked a real question: "What does LTIF measure?" has a
 **Known gaps:**
 - Acronyms that are also English stop words (IT, US) are dropped by Postgres's English configuration, so "Who runs IT?" can't use this rule.
 - Lower-case defined terms with a differently worded question ("what counts as off-hire?" passes today on cosine, but not by any lexical rule) still depend on the cosine.
+
+## D39. Footnotes under a table join the table's chunk
+
+The first live eval (Sonnet 5.5, 27/29) failed R07, "Why is the Bergen dry dock excluded from the Shipyard and Repair headcount?". The quote check dropped nothing: the model answered "not found" itself. The footnote "1) Excludes the Bergen dry dock…" was its own text chunk, separate from "Table 5.3: Shipyard and Repair employees by site". Retrieval found the footnote, but nothing in it said which table it qualifies, so refusing was the right call given what the model saw.
+
+**The rule:** short paragraphs (≤300 characters) directly after a table that look like table notes ("1)", "(a)", "*", "†", "Note:", "Source:") are appended to that table's last chunk, with their own page span. Anything else in between (prose, a heading) ends the rule, so a numbered point later in the text is never pulled into a table.
+
+**Measured:** live eval 28/29 (R07 now passes), citations 18/18 correct, not-found recall 10/10, no injected text. R11 (the glossary definition of utilisation) is still a retrieval miss.
+
+**Known gaps:** a note longer than 300 characters, or one the PDF extractor merges into the following paragraph, stays in the text chunk.
