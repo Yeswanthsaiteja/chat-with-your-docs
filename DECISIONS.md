@@ -66,3 +66,31 @@ Each trade-off, what was chosen, and the alternatives rejected. Newest last.
 - **Known limitation:**
   - Counters reset on restart and aren't shared between instances. Fine for a single API container; a multi-instance deploy needs a Redis or Postgres store.
   - Under Docker Desktop, every request appears to come from the Docker gateway IP, so per-IP limits act as global limits locally. That's why the defaults are generous.
+
+## D11. Upload validation: our own sniffing, not a file-type library
+- **Chosen:** a ~120-line `sniff.ts` for exactly four types. The extension must match the bytes, and the browser's MIME type is ignored.
+  - PDF: needs `%PDF-` within the first 1 KB.
+  - DOCX: must be a zip with `[Content_Types].xml` and `word/document.xml`, checked by reading **only the central directory** (yauzl), so nothing is inflated at upload time. Zip-bomb limits: entry count, total declared size, and the per-entry compression ratio for large entries. Encrypted archives are rejected.
+  - TXT/MD: strict UTF-8 decode, no NUL bytes, no known binary signatures.
+- **Rejected:** the `file-type` package. It detects hundreds of formats but can't say "is this a Word document and not some other zip", and it doesn't validate text encodings.
+- **Known gap:** declared zip sizes can lie. The DOCX parser (milestone d) must also cap how much it actually inflates.
+
+## D12. Streaming upload; blob first, rows second
+- **Chosen:**
+  - busboy streams to a temp file on the blob volume while hashing it. Memory stays flat, and a too-large upload is refused early from Content-Length and again while streaming.
+  - The blob is then `rename`d into place, and only then are the document, version and job rows committed in one transaction. A worker can therefore never claim a job whose file is missing.
+  - If the transaction fails, the blob is deleted right away.
+- **Rejected:** rows first, blob after commit. A crash in between leaves a job pointing at nothing.
+- **Accepted risk:** a crash between rename and commit leaves an orphan file with no rows (harmless, invisible). A sweeper could reconcile this; it's not built.
+
+## D13. Duplicate detection is per user and only against live versions
+- **Chosen:** the same bytes uploaded again by the same user return the existing document (200, `duplicate`) without creating rows or a job.
+  - Another user uploading identical bytes is unaffected: cross-user dedup would leak "someone has this file". This is tested.
+  - Re-uploading an *old*, retired version's bytes is allowed and becomes a new version.
+
+## D14. Queue mechanics
+- **Chosen:**
+  - `FOR UPDATE SKIP LOCKED` claim, at most 3 attempts with quadratic backoff, and stale-lock reclaim (default 15 min), with a heartbeat on each progress update.
+  - Processors throw `PermanentJobError` for things retrying can't fix (scanned or corrupt files). Its message is user-facing and goes to `status_detail`.
+  - Every other error stores only its **class name** in `last_error`, because parser messages can quote document text.
+  - Polling (1 s) instead of LISTEN/NOTIFY: simpler, and good enough for one worker.
