@@ -159,3 +159,54 @@ RRF scores are rank-based: the top result always looks "best", even when nothing
 - some chunk contains **every** figure or code in the question plus at least one of its words.
 
 The default 0.6 was measured on the test handbook. Six on-topic questions scored 0.64–0.81, and six off-topic questions scored 0.40–0.51. If the gate fails, the answer is "not found" and no LLM call is made. It is a precision filter, not the last line of defence: a question that half-overlaps a document (for example "revenue of Northwind Mongolia", 0.64) still passes, and claim verification in (f) has to cope with that. The threshold will be re-tuned on the eval set.
+
+## D22. Verification: verbatim quotes, an offset-mapped normaliser, and per-request aliases
+
+A claim survives only if at least one of its citations names a passage alias (`P1…Pn`) from **this request's** retrieved set, and its quote is found in that passage after normalisation. The retrieved set came from an RLS-scoped query, so a citation can't point at another user's text. The model never sees database ids: a test proves a real chunk UUID used as `passage_id` is dropped.
+
+Normalisation forgives only differences in presentation:
+- NFKC (ligatures, fullwidth characters, nbsp);
+- curly vs straight quotes, and dash variants;
+- runs of whitespace;
+- spacing around table pipes, and escaped pipes.
+
+Case, words and digits must match exactly. The quote must be at least 3 words or 15 characters, and must start and end on word boundaries, so `urope | 830` doesn't count.
+
+The normaliser keeps a map from each normalised character back to the original, so:
+- the stored quote is the chunk's **exact** text, which the UI highlights;
+- its offset maps through `page_spans` to the exact page, even in a chunk that crosses a page break.
+
+If no claim survives, the answer is `NOT_FOUND_ANSWER`. If some were dropped, the UI says how many.
+
+At save time, citations are re-checked against live versions under a `FOR SHARE` lock. A version retired while the model was answering can't be cited; a test retires it mid-call.
+
+*Residual risk:* a verbatim quote proves the passage exists, not that it entails the claim. That is risk #1 in the README.
+
+## D23. The model call: structured output, no tools, fallbacks on
+
+`client.beta.messages.parse` with `betaZodOutputFormat(ModelAnswer)`; zod validates the result again on our side. Further settings:
+- **Model:** `CLAUDE_MODEL`, default `claude-sonnet-5-5`, as chosen.
+- **Thinking:** adaptive. Sonnet 5.5 rejects `disabled`. Effort is `medium` for answers and `low` for query rewrites.
+- **Fallbacks:** `fallbacks: "default"` with the `server-side-fallback-2026-07-01` beta, so a classifier refusal is retried server-side on the model Anthropic routes that category to. A final `stop_reason: "refusal"` becomes a clear "the model declined" message, never a guessed answer.
+- **No tools:** no tool definitions and no URL access, so injected instructions have nothing to call.
+- **Delimiters:** passages go inside `<passage>` elements. `<passage`, `</passage`, `<question` and similar sequences inside document text get a fullwidth `＜`, which NFKC maps back to `<` during verification, so quotes containing them still verify. File names and headings used as attributes are neutralised too.
+- **Prompt caching:** `cache_control` is set on the static system prompt. At about 500 tokens it is currently below the minimum cacheable prefix, so it **does not actually cache yet**. The marker is harmless and starts working if the prompt grows.
+
+A failed query rewrite falls back to the raw question. A missing or rejected API key gives an explicit "not configured" message.
+
+## D24. Answers are plain text, not markdown
+
+The plan said "sanitised markdown". Instead, claims and passages render as plain React text nodes:
+- no HTML, so nothing to sanitise;
+- no images, so nothing can be fetched;
+- no auto-linked URLs, so no clickable exfiltration links.
+
+The answer format is a list of one-sentence claims, so markdown adds nothing worth that attack surface. Passages in the source panel are shown as preformatted text, so markdown tables stay readable.
+
+## D25. SSE over a POST, progress stages only
+
+`POST /conversations/:id/messages` validates the input and checks ownership before opening the stream, so those failures get normal 400 and 404 statuses. It then emits `stage` events (`rewriting` → `retrieving` → `answering` → `verifying`) and finally one `message` event containing the **saved, verified** answer. Unverified model text never leaves the server.
+
+The browser reads the stream with `fetch` because `EventSource` can't POST or send the CSRF header.
+
+The question is saved before the pipeline runs, so a failure leaves a visible question with an error reply rather than losing it. If the client disconnects, the pipeline still finishes and saves; the answer appears on reload.

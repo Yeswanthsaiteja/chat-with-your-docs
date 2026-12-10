@@ -33,3 +33,15 @@ A truthful record of places where the AI assistant (Claude Code) was wrong, was 
 - **What I did wrong:** I pinned the embedding model to a Hugging Face commit. My checksum script looked for files at `<dir>/<model>/…`, and it passed locally only because that layout already existed from an earlier unpinned download. In a clean Docker build, a pinned download lands in `<dir>/<model>/<revision>/…`, and the build failed.
 - **Second wrong assumption:** I then assumed transformers.js would read that revision cache back when downloads are disabled. It doesn't: an offline load failed with an unhelpful `reading 'tokenizer_config'` error.
 - **Fix:** the fetch script copies the verified files into a plain local-model layout. It then *proves* an offline load works before the image build succeeds, so this failure mode now fails the build instead of the running worker. Lesson: verify build scripts from a clean directory, not my warm local cache.
+
+## 2026-12-10: Milestone (f), `WHERE id IN ()` on a conversation's first question
+
+- **What I did wrong:** `loadMessages(tx, …, ids)` passed `ids` straight into Kysely's `where("id", "in", ids)`. The first question in a conversation has no history, so `ids` was `[]`, which generates `IN ()`, a Postgres syntax error.
+- **How it was caught:** the first end-to-end SSE tests all came back with an `error` event instead of an answer. The route deliberately reports only "internal" (logs are silent in tests, and error text never reaches the client), so I called the pipeline directly in a scratch test to see the SQL error.
+- **Fix:** return `[]` early for an empty id list. Every SSE test now asserts the exact stage sequence, so an error event can't pass silently.
+
+## 2026-12-10: Milestone (f), a `useEffect` arrow that returned a value
+
+- **What I did wrong:** I wrote the chat auto-scroll as `useEffect(() => ref.current?.scrollIntoView({…}), deps)`. In the browser pane, `scrollIntoView` returns a Promise, so the effect "returned" it. On the next stage change, React called that Promise as the cleanup function and the page crashed (`h is not a function`).
+- **How it was caught:** the TypeScript check and all API tests passed. Only the manual browser check found it: the page died as soon as the first progress stage arrived. The console stack pointed into React's effect commit.
+- **Fix:** braces around the effect body, plus a comment explaining why. A grep found no other effect written as an expression-bodied arrow.
