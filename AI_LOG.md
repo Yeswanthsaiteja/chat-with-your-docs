@@ -75,3 +75,16 @@ A truthful record of places where the AI assistant (Claude Code) was wrong, was 
 - **What I did wrong:** the delete handler in `DocumentsPanel` called `confirm(...)`, but the component already has a `confirm` state variable for the new-version card.
 - **How it was caught:** TypeScript ("not callable") before anything ran.
 - **Fix:** call `window.confirm` explicitly.
+
+## 2026-12-10: Milestone (j), the first link guard only knew a fixed list of top-level domains
+
+- **What I did wrong:** my first version of the "no unquoted links in statements" rule (D33) detected bare domains only for a hard-coded list of TLDs (`.com`, `.io`, `.ru`, …). An attacker can pick any TLD, so `evil.example` (or `.site`, `.online`, …) slipped through.
+- **How it was caught:** the injection test's "obedient model" case wrote `details at evil.example` into an otherwise well-cited statement, and the statement survived verification.
+- **Fix:** a bare domain is now any `name.tld` with a 2–24 letter TLD. Common document file names and dotted abbreviations are excluded explicitly, and the trade-off (a missing space after a full stop can trip it) is written down in D33.
+
+## 2026-12-10: Milestone (j), the first eval run lost 24 minutes to a stalled parser thread
+
+- **What happened:** in the first eval run, a 2 KB DOCX failed with "took too long to process", while the 149-page PDF before it ingested fine. The single attempt was logged at 1,009 s against a 300 s timeout. A standalone repro (embed first, then parse a DOCX in the sandbox) once took 232 s against a 15 s timeout. Later repros of the same sequence finished in about 1 s.
+- **What I know:** it only happens when the parser thread runs from TypeScript sources through the tsx loader shim, in a process where the ONNX embedder has already run. The timeout firing minutes late suggests the main event loop itself was held up, not just the thread. The built parser thread (what Docker and production run) never showed it, and the same DOCX ingested in 3 s on the Docker stack. **I have not proven the root cause.**
+- **My mistake:** I wrote the eval runner to run ingestion from sources without first checking that the source-mode sandbox behaves like the built one under the embedder. I also launched a 24-minute run with no progress output, so the failure only showed at the end.
+- **Fix:** the sandbox accepts a compiled `parse-thread.js` (`PARSE_THREAD_JS`, set via config). The eval builds and uses it, so it exercises the same thread as production. That thread also no longer inherits tsx's loader flags. The vitest suite still runs the source-mode thread and has not hit the stall.
