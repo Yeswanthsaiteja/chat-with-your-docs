@@ -3,9 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { UserDto } from "@app/shared";
+import { DocumentsPanel } from "@/components/DocumentsPanel";
 import { apiFetch } from "@/lib/api";
 
-/** Signed-in shell. Documents and chat arrive in later milestones. */
+/** Signed-in shell: document list for now; chat arrives in milestone (f). */
 export default function AppPage() {
   const router = useRouter();
   const [user, setUser] = useState<UserDto | null>(null);
@@ -37,7 +38,7 @@ export default function AppPage() {
           </button>
         </div>
       </header>
-      <p className="mt-8 text-zinc-600">You&apos;re signed in. Document upload and chat are coming next.</p>
+      <DocumentsPanel />
     </main>
   );
 }
