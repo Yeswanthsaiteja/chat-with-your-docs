@@ -145,4 +145,49 @@ describe("chunking", () => {
     expect(estimateTokens("one two three")).toBeLessThan(estimateTokens("one two three four"));
     expect(estimateTokens("1,250,000")).toBeGreaterThan(estimateTokens("million"));
   });
+
+  it("keeps a footnote under a table in that table's chunk, and leaves later prose alone", () => {
+    const table: Block = { type: "table", rows: [["Site", "2025"], ["Bergen", "120"], ["Oslo", "80"]], page: 58, pageEnd: 58 };
+    const chunks = chunkBlocks(
+      [
+        { type: "paragraph", text: "Table 5.3: Shipyard employees by site", page: 58 },
+        table,
+        { type: "paragraph", text: "1) Excludes the Bergen dry dock, closed for renovation.", page: 58 },
+        { type: "paragraph", text: "Day rates rose by 4 percent in the second half.", page: 58 },
+      ],
+      opts,
+    );
+    const t = chunks.find((c) => c.kind === "table")!;
+    expect(t.content).toContain("Table 5.3: Shipyard employees by site");
+    expect(t.content).toContain("1) Excludes the Bergen dry dock");
+    expect(t.embedText).toContain("1) Excludes the Bergen dry dock");
+    const prose = chunks.filter((c) => c.kind === "text").map((c) => c.content).join("\n");
+    expect(prose).toContain("Day rates rose");
+    expect(prose).not.toContain("Excludes the Bergen");
+  });
+
+  it("does not treat a note-like paragraph as a footnote once prose has intervened", () => {
+    const chunks = chunkBlocks(
+      [
+        { type: "table", rows: [["A", "B"], ["1", "2"]], page: 1, pageEnd: 1 },
+        { type: "paragraph", text: "Ordinary prose after the table.", page: 1 },
+        { type: "paragraph", text: "1) A numbered point in the text.", page: 1 },
+      ],
+      opts,
+    );
+    expect(chunks.find((c) => c.kind === "table")!.content).not.toContain("numbered point");
+  });
+
+  it("records the footnote's page when it falls on the page after the table", () => {
+    const chunks = chunkBlocks(
+      [
+        { type: "table", rows: [["A", "B"], ["1", "2"]], page: 3, pageEnd: 3 },
+        { type: "paragraph", text: "* Unaudited.", page: 4 },
+      ],
+      opts,
+    );
+    const t = chunks[0]!;
+    expect(t.pageEnd).toBe(4);
+    expect(pageForOffset(t.pageSpans, t.content.indexOf("Unaudited"))).toBe(4);
+  });
 });

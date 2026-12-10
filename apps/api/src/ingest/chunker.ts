@@ -49,6 +49,12 @@ interface Piece {
 }
 
 const SENTENCE_SPLIT = /(?<=[.!?])\s+(?=["'(\[]?[A-Z0-9])/;
+/**
+ * A note printed under a table: "1) ...", "(a) ...", "* ...", "† ...", "Note: ...", "Source: ...".
+ * Kept short so an ordinary numbered paragraph after a table isn't swallowed.
+ */
+const TABLE_NOTE_RE = /^(?:\(?\d{1,2}\)|\(?[a-z]\)|[*†‡§]+|notes?:|sources?:)\s*\S/i;
+const TABLE_NOTE_MAX_CHARS = 300;
 const CAPTION_RE = /^(table|tab\.|figure|fig\.|exhibit|schedule|appendix)\s*[\dA-Z]/i;
 
 /** Escapes a table cell for a markdown pipe table: no pipes or newlines can break the grid. */
@@ -70,6 +76,8 @@ export function tableToMarkdown(rows: string[][]): string {
  *  - Tables: always their own chunk(s). A table too large for one chunk is split
  *    by rows and EVERY part repeats the header row (and caption), so no part is
  *    a meaningless run of numbers.
+ *  - Footnotes directly under a table ("1) Excludes ...") join that table's last
+ *    chunk: on their own they don't say which table or row they qualify.
  *  - Every chunk records its heading path and the page of each character range.
  */
 export function chunkBlocks(blocks: Block[], opts: ChunkOptions): ChunkDraft[] {
@@ -224,7 +232,30 @@ export function chunkBlocks(blocks: Block[], opts: ChunkOptions): ChunkDraft[] {
     if (part.length > 0 || body.length === 0) emitPart(part, partPages);
   };
 
+  /** Appends a table note to the table chunk just emitted. */
+  const attachNote = (chunkIdx: number, text: string, page: number | null) => {
+    const c = chunks[chunkIdx]!;
+    const offset = c.content.length + 2;
+    c.content += `\n\n${text}`;
+    if (page !== null) {
+      const spans = c.pageSpans ?? [];
+      if (spans[spans.length - 1]?.page !== page) spans.push({ offset, page });
+      c.pageSpans = spans;
+      c.pageStart = c.pageStart === null ? page : Math.min(c.pageStart, page);
+      c.pageEnd = c.pageEnd === null ? page : Math.max(c.pageEnd, page);
+    }
+    c.embedText += `\n\n${text}`;
+    c.tokenCount = count(c.embedText);
+  };
+
+  // Index of the table chunk the next block may annotate; null once anything else intervenes.
+  let tableNoteTarget: number | null = null;
   for (const b of blocks) {
+    if (b.type === "paragraph" && tableNoteTarget !== null && b.text.length <= TABLE_NOTE_MAX_CHARS && TABLE_NOTE_RE.test(b.text.trim())) {
+      attachNote(tableNoteTarget, b.text.trim(), b.page);
+      continue;
+    }
+    tableNoteTarget = null;
     if (b.type === "heading") {
       flushText(false);
       while (headings.length && headings[headings.length - 1]!.level >= b.level) headings.pop();
@@ -232,7 +263,9 @@ export function chunkBlocks(blocks: Block[], opts: ChunkOptions): ChunkDraft[] {
     } else if (b.type === "paragraph") {
       addParagraph(b.text, b.page);
     } else {
+      const before = chunks.length;
       addTable(b);
+      if (chunks.length > before && chunks[chunks.length - 1]!.kind === "table") tableNoteTarget = chunks.length - 1;
     }
   }
   flushText(false);
