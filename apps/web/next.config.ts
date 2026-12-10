@@ -5,7 +5,7 @@ const nextConfig: NextConfig = {
   // The shared package ships TypeScript source.
   transpilePackages: ["@app/shared"],
   poweredByHeader: false,
-  // Strict Content-Security-Policy and the rest of the hardening headers land in milestone (j).
+  // The Content-Security-Policy and other security headers are set per request in src/proxy.ts.
 };
 
 export default nextConfig;
