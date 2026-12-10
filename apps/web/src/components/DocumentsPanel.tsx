@@ -21,6 +21,7 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
   }, [docs, onDocuments]);
   const [notice, setNotice] = useState<{ kind: "error" | "info"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<{ file: File; document: DocumentDto } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -40,32 +41,63 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
     return () => clearInterval(t);
   }, [pending, load]);
 
-  async function onFile(file: File) {
+  /** Sends the file. `choice` answers "new version or separate document?" when the name already exists. */
+  async function send(file: File, choice?: { replaces: string } | { keepSeparate: true }) {
+    const form = new FormData();
+    if (choice && "replaces" in choice) form.append("replaces", choice.replaces);
+    if (choice && "keepSeparate" in choice) form.append("keep_separate", "true");
+    form.append("file", file);
+    const res = await apiFetch("/documents", { method: "POST", body: form });
+    if (res.status === 409) {
+      const body = (await res.clone().json().catch(() => null)) as { error?: { code?: string; details?: { document?: DocumentDto } } } | null;
+      const existing = body?.error?.details?.document;
+      if (body?.error?.code === "name_conflict" && existing) return setConfirm({ file, document: existing });
+    }
+    if (!res.ok) return setNotice({ kind: "error", text: await errorMessage(res) });
+    const out = (await res.json()) as UploadResponse;
+    setNotice({
+      kind: "info",
+      text:
+        out.status === "duplicate"
+          ? `This exact file is already uploaded as "${out.document.name}".`
+          : out.status === "new_version"
+            ? `Uploaded v${out.document.current?.versionNo ?? "?"} of "${out.document.name}". v${out.retiredVersionNo} was removed and won't be used in answers. Processing…`
+            : `Uploaded "${out.document.name}". Processing…`,
+    });
+    await load();
+  }
+
+  async function run(task: () => Promise<void>) {
     setBusy(true);
     setNotice(null);
     try {
-      const pre = await postJson("/documents/preflight", { filename: file.name, size: file.size, sha256: await sha256Hex(file) });
-      if (!pre.ok) return setNotice({ kind: "error", text: await errorMessage(pre) });
-      const p = (await pre.json()) as PreflightResponse;
-      if (p.status === "duplicate") {
-        return setNotice({ kind: "info", text: `This exact file is already uploaded as "${p.document.name}".` });
-      }
-      if (p.status === "new_version") {
-        return setNotice({ kind: "error", text: `You already have a document named "${p.document.name}". Uploading new versions is coming soon.` });
-      }
-      const form = new FormData();
-      form.append("file", file);
-      const res = await apiFetch("/documents", { method: "POST", body: form });
-      if (!res.ok) return setNotice({ kind: "error", text: await errorMessage(res) });
-      const out = (await res.json()) as UploadResponse;
-      setNotice({ kind: "info", text: out.status === "duplicate" ? "Already uploaded." : `Uploaded "${out.document.name}". Processing…` });
-      await load();
+      await task();
     } catch {
       setNotice({ kind: "error", text: "Upload failed. Check your connection and try again." });
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.value = "";
     }
+  }
+
+  function onFile(file: File) {
+    setConfirm(null);
+    return run(async () => {
+      const pre = await postJson("/documents/preflight", { filename: file.name, size: file.size, sha256: await sha256Hex(file) });
+      if (!pre.ok) return setNotice({ kind: "error", text: await errorMessage(pre) });
+      const p = (await pre.json()) as PreflightResponse;
+      if (p.status === "duplicate") {
+        return setNotice({ kind: "info", text: `This exact file is already uploaded as "${p.document.name}".` });
+      }
+      if (p.status === "new_version") return setConfirm({ file, document: p.document });
+      await send(file);
+    });
+  }
+
+  /** "New version…" on a document: the user already said which document this replaces. */
+  function onNewVersionOf(doc: DocumentDto, file: File) {
+    setConfirm(null);
+    return run(() => send(file, { replaces: doc.id }));
   }
 
   return (
@@ -98,6 +130,48 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
         </p>
       )}
 
+      {confirm && (
+        <div role="dialog" aria-label="New version?" className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm">
+          <p>
+            You already have <strong className="break-all">{confirm.document.name}</strong>
+            {confirm.document.current ? ` (v${confirm.document.current.versionNo})` : ""}. Upload{" "}
+            <span className="break-all">&ldquo;{confirm.file.name}&rdquo;</span> as{" "}
+            <strong>v{confirm.document.versionCount + 1}</strong>?
+          </p>
+          <p className="mt-1 text-xs text-zinc-600">
+            The current version&apos;s text is deleted and answers will only use the new one. Past answers keep their quotes, marked as from
+            an older version.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              disabled={busy}
+              onClick={() => {
+                const c = confirm;
+                setConfirm(null);
+                void run(() => send(c.file, { replaces: c.document.id }));
+              }}
+              className="rounded-md bg-zinc-900 px-3 py-1 text-white disabled:opacity-50"
+            >
+              Upload as v{confirm.document.versionCount + 1}
+            </button>
+            <button
+              disabled={busy}
+              onClick={() => {
+                const c = confirm;
+                setConfirm(null);
+                void run(() => send(c.file, { keepSeparate: true }));
+              }}
+              className="rounded-md border border-zinc-300 bg-white px-3 py-1 disabled:opacity-50"
+            >
+              Keep both
+            </button>
+            <button onClick={() => setConfirm(null)} className="px-2 py-1 text-zinc-600 hover:underline">
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
       {docs === null ? (
         <p className="mt-6 text-sm text-zinc-500">Loading…</p>
       ) : docs.length === 0 ? (
@@ -117,8 +191,30 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
                   {d.current?.pageCount ? ` · ${d.current.pageCount} pages` : ""}
                   {d.current?.statusDetail && d.current.status !== "ready" ? ` · ${d.current.statusDetail}` : ""}
                 </p>
+                {d.versionCount > 1 && (
+                  <p className="text-xs text-zinc-400">
+                    {d.versionCount - 1} earlier version{d.versionCount === 2 ? "" : "s"} replaced and removed
+                  </p>
+                )}
               </div>
-              {d.current && <StatusBadge version={d.current} />}
+              <div className="flex shrink-0 flex-col items-end gap-1">
+                {d.current && <StatusBadge version={d.current} />}
+                <label className={`cursor-pointer text-xs text-zinc-500 hover:text-zinc-900 hover:underline ${busy ? "pointer-events-none opacity-50" : ""}`}>
+                  New version…
+                  <input
+                    type="file"
+                    accept={ACCEPT}
+                    className="sr-only"
+                    disabled={busy}
+                    aria-label={`Upload a new version of ${d.name}`}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f) void onNewVersionOf(d, f);
+                    }}
+                  />
+                </label>
+              </div>
             </li>
           ))}
         </ul>

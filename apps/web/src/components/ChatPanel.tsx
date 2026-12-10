@@ -189,14 +189,16 @@ function Message({ m, onOpenCitation }: { m: MessageDto; onOpenCitation: (id: st
               {c.text}{" "}
               {c.citations.map((cit) => {
                 n++;
-                const label = `${cit.docName} v${cit.versionNo}${cit.page !== null ? `, p. ${cit.page}` : cit.section ? `, § ${cit.section}` : ""}`;
+                const label = `${cit.docName} v${cit.versionNo}${cit.superseded ? " (since replaced)" : ""}${cit.page !== null ? `, p. ${cit.page}` : cit.section ? `, § ${cit.section}` : ""}`;
                 return (
                   <button
                     key={cit.id}
                     onClick={() => onOpenCitation(cit.id)}
                     title={label}
                     aria-label={`Source ${n}: ${label}`}
-                    className="mx-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded bg-amber-100 px-1 align-text-top text-[11px] font-medium text-amber-900 hover:bg-amber-200"
+                    className={`mx-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded px-1 align-text-top text-[11px] font-medium ${
+                      cit.superseded ? "bg-zinc-100 text-zinc-500 line-through hover:bg-zinc-200" : "bg-amber-100 text-amber-900 hover:bg-amber-200"
+                    }`}
                   >
                     {n}
                   </button>

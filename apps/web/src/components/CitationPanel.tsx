@@ -51,6 +51,12 @@ export function CitationPanel({ citationId, onClose }: { citationId: string; onC
           ✕
         </button>
       </div>
+      {c?.superseded && (
+        <p className="border-b border-zinc-200 bg-zinc-50 px-4 py-2 text-xs text-zinc-600">
+          This answer quoted v{c.versionNo}, which has since been replaced. Its text was deleted; the quote is kept only as a record of
+          what the answer said. New answers use the current version.
+        </p>
+      )}
       <div className="flex-1 overflow-auto p-4 text-sm leading-relaxed">
         {c && passage && at >= 0 ? (
           // Plain text only: document content is never rendered as HTML or markdown.
