@@ -9,6 +9,7 @@ import {
   type AnswerResult,
   type HistoryTurn,
   type PromptPassage,
+  type UsageSink,
 } from "./model.js";
 import { ANSWER_SYSTEM_PROMPT, REWRITE_SYSTEM_PROMPT, renderAnswerPrompt, renderRewritePrompt } from "./prompt.js";
 
@@ -29,7 +30,7 @@ export class AnthropicAnswerModel implements AnswerModel {
     this.client = new Anthropic({ apiKey, timeout: 60_000, maxRetries: 2 });
   }
 
-  async rewrite(history: HistoryTurn[], question: string): Promise<string> {
+  async rewrite(history: HistoryTurn[], question: string, usage?: UsageSink): Promise<string> {
     try {
       const res = await this.client.beta.messages.parse({
         model: this.model,
@@ -41,6 +42,7 @@ export class AnthropicAnswerModel implements AnswerModel {
         system: [{ type: "text", text: REWRITE_SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
         messages: [{ role: "user", content: renderRewritePrompt(history, question) }],
       });
+      usage?.(res.usage.input_tokens, res.usage.output_tokens);
       const q = res.stop_reason === "refusal" ? null : res.parsed_output?.standalone_query?.trim();
       // A failed rewrite isn't fatal: searching with the raw question is a safe fallback.
       return q && q.length <= 1000 ? q : question;
@@ -50,7 +52,7 @@ export class AnthropicAnswerModel implements AnswerModel {
     }
   }
 
-  async answer(question: string, passages: PromptPassage[]): Promise<AnswerResult> {
+  async answer(question: string, passages: PromptPassage[], usage?: UsageSink): Promise<AnswerResult> {
     let res;
     try {
       res = await this.client.beta.messages.parse({
@@ -76,6 +78,7 @@ export class AnthropicAnswerModel implements AnswerModel {
       throw new AnswerModelError("bad_output", "The answer model returned an unusable response.");
     }
 
+    usage?.(res.usage.input_tokens, res.usage.output_tokens);
     if (res.stop_reason === "refusal") {
       return { kind: "refused", category: res.stop_details?.category ?? null };
     }

@@ -43,17 +43,20 @@ export type AnswerResult =
   | { kind: "answer"; answer: ModelAnswer; servedBy: string }
   | { kind: "refused"; category: string | null };
 
+/** Receives token counts for every model call, including failed and refused ones (they cost money too). */
+export type UsageSink = (inputTokens: number, outputTokens: number) => void;
+
 /** The LLM, behind an interface so tests can script it (including malicious output). */
 export interface AnswerModel {
   /** Turns a follow-up ("and in Q3?") into a self-contained search query. */
-  rewrite(history: HistoryTurn[], question: string): Promise<string>;
-  answer(question: string, passages: PromptPassage[]): Promise<AnswerResult>;
+  rewrite(history: HistoryTurn[], question: string, usage?: UsageSink): Promise<string>;
+  answer(question: string, passages: PromptPassage[], usage?: UsageSink): Promise<AnswerResult>;
 }
 
 /** Thrown for transient/unavailable model problems. The message is ours; never model or document text. */
 export class AnswerModelError extends Error {
   constructor(
-    readonly code: "not_configured" | "unavailable" | "bad_output",
+    readonly code: "not_configured" | "unavailable" | "bad_output" | "budget",
     message: string,
   ) {
     super(message);

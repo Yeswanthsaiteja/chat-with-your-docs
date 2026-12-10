@@ -61,6 +61,8 @@ const Env = z.object({
   RETRIEVAL_TOP_K: z.coerce.number().int().positive().default(8),
   RRF_K: z.coerce.number().int().positive().default(60),
   RETRIEVAL_MIN_COSINE: z.coerce.number().min(0).max(1).default(0.6),
+  // Cost-abuse cap: LLM tokens (input + output) one user may spend per UTC day. 0 disables the cap.
+  LLM_DAILY_TOKEN_BUDGET: z.coerce.number().int().nonnegative().default(400_000),
 });
 
 export type Config = z.infer<typeof Env>;

@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import type { Express } from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { NOT_CONFIGURED_TEXT, NOT_FOUND_ANSWER, REFUSED_TEXT } from "@app/shared";
+import { BUDGET_TEXT, NOT_CONFIGURED_TEXT, NOT_FOUND_ANSWER, REFUSED_TEXT } from "@app/shared";
 import { AnswerModelError } from "../src/chat/model.js";
 import { neutralize, renderAnswerPrompt } from "../src/chat/prompt.js";
 import { normalize, verifyAnswer } from "../src/chat/verify.js";
@@ -260,6 +260,23 @@ describe("asking questions", () => {
     } finally {
       await owner.updateTable("document_versions").set({ retired_at: null }).where("document_id", "=", handbookId).execute();
     }
+  });
+
+  it("stops calling the model once the user's daily token budget is spent, and says so", async () => {
+    const capped = makeApp(db, { BLOB_DIR: blobDir, LLM_DAILY_TOKEN_BUDGET: 2500 }, { answerModel: model });
+    const u = await signUp(capped);
+    await upload(u, "handbook.md", HANDBOOK_MD).expect(202);
+    const deps = { db, blobs: new LocalBlobStore(blobDir), config: testConfig({ BLOB_DIR: blobDir }), processor: createIngestProcessor({ embedder: testEmbedder() }), workerId: "t" };
+    while (await runOneJob(deps));
+    model.script = () => ok({ status: "not_found", claims: [] });
+    const conv = await newConversation(u);
+    for (let i = 0; i < 2; i++) await ask(u, conv, "When does dental coverage begin?"); // 1st: 1,200 tokens; 2nd: rewrite + answer, 2,400 more
+    const calls = model.answerCalls.length;
+    const { assistant } = await ask(u, conv, "When does dental coverage begin?");
+    expect(assistant).toMatchObject({ status: "error", errorCode: "budget", content: BUDGET_TEXT });
+    expect(model.answerCalls).toHaveLength(calls);
+    const row = await owner.selectFrom("llm_usage").selectAll().where("user_id", "=", u.id).executeTakeFirstOrThrow();
+    expect(Number(row.input_tokens) + Number(row.output_tokens)).toBe(3600);
   });
 
   it("validates the question before opening the stream", async () => {

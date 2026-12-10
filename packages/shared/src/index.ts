@@ -215,5 +215,6 @@ export type ChatEvent =
 
 export const ANSWER_ERROR_TEXT = "Something went wrong while answering. Please try again.";
 export const REFUSED_TEXT = "The model declined to answer this question.";
+export const BUDGET_TEXT = "You've reached today's question limit. It resets at midnight UTC.";
 export const NOT_CONFIGURED_TEXT = "Answering is unavailable: the server has no working Anthropic API key configured.";
 export const REDACTED_TEXT = "This answer was removed because its source document was deleted.";

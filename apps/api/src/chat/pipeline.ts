@@ -4,8 +4,9 @@ import { withUser, type Db } from "../db/client.js";
 import type { Embedder } from "../embed/embedder.js";
 import { logger } from "../logger.js";
 import { retrieve, type RetrievedChunk } from "../retrieval/search.js";
-import { AnswerModelError, type AnswerModel, type PromptPassage } from "./model.js";
+import { AnswerModelError, type AnswerModel, type PromptPassage, type UsageSink } from "./model.js";
 import { findConversation, loadMessages, recentHistory, saveAssistantMessage, type AssistantRecord } from "./service.js";
+import { recordUsage, tokensUsedToday } from "./usage.js";
 import { verifyAnswer } from "./verify.js";
 
 export interface ChatDeps {
@@ -40,7 +41,7 @@ export async function askQuestion(
   const t0 = Date.now();
   const { db, config, embedder, model } = deps;
 
-  const { userMessageId, scope, history } = await withUser(db, userId, async (tx) => {
+  const { userMessageId, scope, history, overBudget } = await withUser(db, userId, async (tx) => {
     const conv = await findConversation(tx, userId, conversationId);
     if (!conv) throw new ConversationNotFound();
     const history = await recentHistory(tx, userId, conversationId);
@@ -54,15 +55,23 @@ export async function askQuestion(
       .set({ updated_at: new Date(), ...(conv.title === DEFAULT_TITLE && history.length === 0 ? { title: titleFrom(question) } : {}) })
       .where("id", "=", conversationId)
       .execute();
-    return { userMessageId: m.id, scope: conv.scope_document_ids, history };
+    const overBudget = config.LLM_DAILY_TOKEN_BUDGET > 0 && (await tokensUsedToday(tx, userId)) >= config.LLM_DAILY_TOKEN_BUDGET;
+    return { userMessageId: m.id, scope: conv.scope_document_ids, history, overBudget };
   });
+
+  const spent = { input: 0, output: 0 };
+  const usage: UsageSink = (i, o) => {
+    spent.input += i;
+    spent.output += o;
+  };
 
   let record: AssistantRecord;
   try {
+    if (overBudget) throw new AnswerModelError("budget", "Daily question budget reached.");
     let query = question;
     if (history.length > 0) {
       onStage("rewriting");
-      query = await model.rewrite(history, question);
+      query = await model.rewrite(history, question, usage);
     }
 
     onStage("retrieving");
@@ -89,7 +98,7 @@ export async function askQuestion(
 
       onStage("answering");
       // With history, the standalone rewrite carries the context a follow-up ("and Q3?") needs.
-      const result = await model.answer(history.length > 0 ? query : question, promptPassages);
+      const result = await model.answer(history.length > 0 ? query : question, promptPassages, usage);
 
       if (result.kind === "refused") {
         record = { status: "error", claims: [], meta: { error_code: "refused" } };
@@ -114,6 +123,7 @@ export async function askQuestion(
   }
 
   const messages: MessageDto[] = await withUser(db, userId, async (tx) => {
+    await recordUsage(tx, userId, spent.input, spent.output);
     const assistantId = await saveAssistantMessage(tx, userId, conversationId, record);
     return loadMessages(tx, userId, conversationId, [userMessageId, assistantId]);
   });

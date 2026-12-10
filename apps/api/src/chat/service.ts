@@ -1,6 +1,7 @@
 import type { Selectable } from "kysely";
 import {
   ANSWER_ERROR_TEXT,
+  BUDGET_TEXT,
   NOT_CONFIGURED_TEXT,
   NOT_FOUND_ANSWER,
   REDACTED_TEXT,
@@ -36,6 +37,7 @@ function assistantText(status: MessageDto["status"], errorCode: string | null): 
   if (status === "error") {
     if (errorCode === "refused") return REFUSED_TEXT;
     if (errorCode === "not_configured") return NOT_CONFIGURED_TEXT;
+    if (errorCode === "budget") return BUDGET_TEXT;
     return ANSWER_ERROR_TEXT;
   }
   return "";

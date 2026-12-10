@@ -1,5 +1,5 @@
 import type { ChatEvent } from "@app/shared";
-import type { AnswerModel, AnswerResult, HistoryTurn, ModelAnswer, PromptPassage } from "../src/chat/model.js";
+import type { AnswerModel, AnswerResult, HistoryTurn, ModelAnswer, PromptPassage, UsageSink } from "../src/chat/model.js";
 import type { TestUser } from "./helpers.js";
 import { XRW } from "./helpers.js";
 
@@ -12,13 +12,18 @@ export class ScriptedModel implements AnswerModel {
   rewriteTo: string | null = null;
   script: Script = () => ok({ status: "not_found", claims: [] });
 
-  async rewrite(history: HistoryTurn[], question: string): Promise<string> {
+  /** Tokens reported per call, like a real model would (for the daily-budget tests). */
+  tokensPerCall = { input: 1000, output: 200 };
+
+  async rewrite(history: HistoryTurn[], question: string, usage?: UsageSink): Promise<string> {
     this.rewriteCalls.push({ history, question });
+    usage?.(this.tokensPerCall.input, this.tokensPerCall.output);
     return this.rewriteTo ?? question;
   }
 
-  async answer(question: string, passages: PromptPassage[]): Promise<AnswerResult> {
+  async answer(question: string, passages: PromptPassage[], usage?: UsageSink): Promise<AnswerResult> {
     this.answerCalls.push({ question, passages });
+    usage?.(this.tokensPerCall.input, this.tokensPerCall.output);
     return this.script(question, passages);
   }
 

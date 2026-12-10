@@ -45,6 +45,7 @@ describe("row-level security (data layer)", () => {
       .insertInto("claim_citations")
       .values({ user_id: userA, claim_id: claimId, document_id: docId, version_id: versionId, chunk_id: chunkId, doc_name: "A.pdf", version_no: 1, quote: "secret of A" })
       .execute();
+    await owner.insertInto("llm_usage").values({ user_id: userA, day: "2026-01-01", input_tokens: 10, output_tokens: 5 }).execute();
   });
 
   afterAll(async () => {

@@ -148,6 +148,14 @@ export interface Database {
   messages: MessagesTable;
   message_claims: MessageClaimsTable;
   claim_citations: ClaimCitationsTable;
+  llm_usage: LlmUsageTable;
+}
+
+export interface LlmUsageTable {
+  user_id: string;
+  day: ColumnType<Date, string, string>;
+  input_tokens: ColumnType<string, number | undefined, number>;
+  output_tokens: ColumnType<string, number | undefined, number>;
 }
 
 /** Every table that holds tenant data and is protected by RLS. Used by isolation and deletion tests. */
@@ -161,4 +169,5 @@ export const TENANT_TABLES = [
   "messages",
   "message_claims",
   "claim_citations",
+  "llm_usage",
 ] as const;
