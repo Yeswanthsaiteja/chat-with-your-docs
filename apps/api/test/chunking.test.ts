@@ -1,0 +1,148 @@
+import { describe, expect, it } from "vitest";
+import { chunkBlocks, estimateTokens, pageForOffset, tableToMarkdown, type ChunkDraft } from "../src/ingest/chunker.js";
+import { parsePdf } from "../src/ingest/pdf.js";
+import type { Block } from "../src/ingest/types.js";
+import { makeLongTablePdf, makeReportPdf } from "./fixtures.js";
+
+const opts = { title: "Report.pdf", versionNo: 2 };
+const sentence = (i: number) => `Sentence number ${i} explains a separate policy detail in plain words.`;
+
+describe("chunking", () => {
+  it("prefixes embed text with document, version and section, but keeps content clean", () => {
+    const chunks = chunkBlocks(
+      [
+        { type: "heading", text: "Benefits", level: 1, page: 1 },
+        { type: "heading", text: "Dental", level: 2, page: 1 },
+        { type: "paragraph", text: "Dental cover starts after 90 days.", page: 1 },
+      ],
+      opts,
+    );
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]!.content).toBe("Dental cover starts after 90 days.");
+    expect(chunks[0]!.headingPath).toBe("Benefits > Dental");
+    expect(chunks[0]!.embedText).toBe("Document: Report.pdf (v2)\nSection: Benefits > Dental\n\nDental cover starts after 90 days.");
+  });
+
+  it("never puts two sections in one chunk, and pops the heading stack correctly", () => {
+    const chunks = chunkBlocks(
+      [
+        { type: "heading", text: "A", level: 1, page: 1 },
+        { type: "paragraph", text: "alpha", page: 1 },
+        { type: "heading", text: "A.1", level: 2, page: 1 },
+        { type: "paragraph", text: "alpha one", page: 1 },
+        { type: "heading", text: "B", level: 1, page: 2 },
+        { type: "paragraph", text: "beta", page: 2 },
+      ],
+      opts,
+    );
+    expect(chunks.map((c) => [c.headingPath, c.content])).toEqual([
+      ["A", "alpha"],
+      ["A > A.1", "alpha one"],
+      ["B", "beta"],
+    ]);
+  });
+
+  it("splits long sections within the token budget, with overlap between consecutive chunks", () => {
+    const blocks: Block[] = [{ type: "heading", text: "Policy", level: 1, page: 1 }];
+    for (let i = 0; i < 60; i++) blocks.push({ type: "paragraph", text: sentence(i), page: 1 + Math.floor(i / 20) });
+    const chunks = chunkBlocks(blocks, { ...opts, targetTokens: 200, overlapTokens: 30 });
+    expect(chunks.length).toBeGreaterThan(3);
+    for (const c of chunks) expect(c.tokenCount).toBeLessThanOrEqual(200);
+    for (let i = 1; i < chunks.length; i++) {
+      // The chunk opens with a copy of the previous chunk's tail (one or more whole paragraphs).
+      const prev = chunks[i - 1]!.content;
+      const prevLast = prev.split("\n\n").pop()!;
+      const cut = chunks[i]!.content.indexOf(prevLast);
+      expect(cut, `chunk ${i} should repeat the end of chunk ${i - 1}`).toBeGreaterThanOrEqual(0);
+      const overlap = chunks[i]!.content.slice(0, cut + prevLast.length);
+      expect(prev.endsWith(overlap)).toBe(true);
+      expect(overlap.length).toBeLessThan(prev.length / 2);
+    }
+    // Every sentence survives somewhere.
+    const all = chunks.map((c) => c.content).join("\n");
+    for (let i = 0; i < 60; i++) expect(all).toContain(sentence(i));
+  });
+
+  it("does not carry overlap across a heading", () => {
+    const blocks: Block[] = [
+      { type: "heading", text: "One", level: 1, page: 1 },
+      { type: "paragraph", text: "End of section one.", page: 1 },
+      { type: "heading", text: "Two", level: 1, page: 1 },
+      { type: "paragraph", text: "Start of section two.", page: 1 },
+    ];
+    const chunks = chunkBlocks(blocks, opts);
+    expect(chunks[1]!.content).toBe("Start of section two.");
+  });
+
+  it("splits one huge paragraph by sentences", () => {
+    const text = Array.from({ length: 80 }, (_, i) => sentence(i)).join(" ");
+    const chunks = chunkBlocks([{ type: "paragraph", text, page: 1 }], { ...opts, targetTokens: 150, overlapTokens: 0 });
+    expect(chunks.length).toBeGreaterThan(5);
+    expect(chunks.map((c) => c.content).join(" ")).toBe(text);
+  });
+
+  it("keeps a table in its own chunk with its caption, separate from surrounding prose", () => {
+    const chunks = chunkBlocks(
+      [
+        { type: "paragraph", text: "Some prose before.", page: 1 },
+        { type: "paragraph", text: "Table 4: Fees", page: 1 },
+        { type: "table", rows: [["Plan", "Fee"], ["Basic", "$10"]], page: 1, pageEnd: 1 },
+        { type: "paragraph", text: "Some prose after.", page: 1 },
+      ],
+      opts,
+    );
+    expect(chunks.map((c) => [c.kind, c.content])).toEqual([
+      ["text", "Some prose before."],
+      ["table", "Table 4: Fees\n\n| Plan | Fee |\n| --- | --- |\n| Basic | $10 |"],
+      ["text", "Some prose after."],
+    ]);
+  });
+
+  it("splits a large table by rows and repeats the header (and caption) in every part", async () => {
+    const { blocks } = await parsePdf(new Uint8Array(makeLongTablePdf(150)), { maxPages: 50 });
+    const withCaption: Block[] = [{ type: "paragraph", text: "Table 9: Inventory", page: 1 }, ...blocks];
+    const chunks = chunkBlocks(withCaption, { ...opts, targetTokens: 250 }).filter((c) => c.kind === "table");
+    expect(chunks.length).toBeGreaterThan(3);
+    const header = "Table 9: Inventory\n\n| SKU | Units | Price | Total |\n| --- | --- | --- | --- |";
+    for (const c of chunks) {
+      expect(c.content.startsWith(header)).toBe(true);
+      expect(c.tokenCount).toBeLessThanOrEqual(250);
+    }
+    const dataRows = chunks.flatMap((c) => c.content.split("\n").slice(4));
+    expect(dataRows).toHaveLength(150);
+    expect(new Set(dataRows).size).toBe(150);
+    expect(dataRows[0]).toBe("| SKU-0001 | 3 | 1.25 | 3.75 |");
+  });
+
+  it("records the page of every row of a table that spans pages", async () => {
+    const { blocks } = await parsePdf(new Uint8Array(makeLongTablePdf(120)), { maxPages: 50 });
+    const [chunk] = chunkBlocks(blocks, { ...opts, targetTokens: 5000 }) as [ChunkDraft];
+    expect(chunk.pageStart).toBe(1);
+    expect(chunk.pageEnd).toBeGreaterThan(1);
+    const lastRow = "| SKU-0120 |";
+    const firstRow = "| SKU-0001 |";
+    expect(pageForOffset(chunk.pageSpans, chunk.content.indexOf(firstRow))).toBe(1);
+    expect(pageForOffset(chunk.pageSpans, chunk.content.indexOf(lastRow))).toBe(chunk.pageEnd);
+  });
+
+  it("maps quote offsets to the right page in prose that crosses a page break", async () => {
+    const { blocks } = await parsePdf(new Uint8Array(makeReportPdf()), { maxPages: 10 });
+    const chunks = chunkBlocks(blocks, opts);
+    const outlook = chunks.find((c) => c.content.includes("target of 15 percent"))!;
+    expect(outlook.headingPath).toBe("2. Outlook");
+    expect(pageForOffset(outlook.pageSpans, outlook.content.indexOf("target of 15 percent"))).toBe(2);
+    const revenue = chunks.find((c) => c.kind === "table" && c.content.includes("North America"))!;
+    expect(revenue.content).toContain("Table 1: Revenue by region (USD)");
+    expect(revenue.content).toContain("| North America | 1,250,000 | 1,310,500 | 1,402,250 |");
+    expect(revenue.pageStart).toBe(1);
+  });
+
+  it("escapes pipes and newlines inside table cells so the grid can't break", () => {
+    expect(tableToMarkdown([["a|b", "c"], ["line1\nline2", "x\\y"]])).toBe("| a\\|b | c |\n| --- | --- |\n| line1 line2 | x\\\\y |");
+  });
+
+  it("token estimate is monotonic and counts numbers as more expensive than words", () => {
+    expect(estimateTokens("one two three")).toBeLessThan(estimateTokens("one two three four"));
+    expect(estimateTokens("1,250,000")).toBeGreaterThan(estimateTokens("million"));
+  });
+});
