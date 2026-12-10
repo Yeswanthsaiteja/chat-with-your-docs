@@ -48,6 +48,10 @@ export type SignupRequest = z.infer<typeof SignupRequest>;
 export const LoginRequest = z.object({ email: Email, password: z.string().min(1).max(256) }).strict();
 export type LoginRequest = z.infer<typeof LoginRequest>;
 
+/** Deleting the account needs the password again, so a stolen or forgotten-open session can't do it alone. */
+export const DeleteAccountRequest = z.object({ password: z.string().min(1).max(256) }).strict();
+export type DeleteAccountRequest = z.infer<typeof DeleteAccountRequest>;
+
 export const UserDto = z.object({ id: z.uuid(), email: z.string() });
 export type UserDto = z.infer<typeof UserDto>;
 
@@ -183,6 +187,8 @@ export interface MessageDto {
   claims: ClaimDto[];
   /** How many claims the model made that could not be verified and were removed. */
   droppedClaims: number;
+  /** Statements removed later because a document they cited was deleted. */
+  removedClaims: number;
   /** Machine-readable reason when status is "error". */
   errorCode: string | null;
   createdAt: string;

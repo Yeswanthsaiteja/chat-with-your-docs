@@ -64,7 +64,7 @@ export function createApp({
     res.status(dbOk === "ok" ? 200 : 503).json(body);
   });
 
-  app.use("/auth", authRouter(db, config));
+  app.use("/auth", authRouter(db, config, blobs));
   app.use("/documents", documentsRouter(db, config, blobs));
   app.use("/conversations", conversationsRouter(db, config, embedder, answerModel));
   app.use("/citations", citationsRouter(db, config));

@@ -100,7 +100,7 @@ export async function loadMessages(tx: Tx, userId: string, conversationId: strin
 }
 
 function toMessageDto(m: Selectable<MessagesTable>, claims: ClaimDto[]): MessageDto {
-  const meta = m.meta as { dropped_claims?: number; error_code?: string };
+  const meta = m.meta as { dropped_claims?: number; removed_claims?: number; error_code?: string };
   const errorCode = typeof meta.error_code === "string" ? meta.error_code : null;
   return {
     id: m.id,
@@ -109,6 +109,7 @@ function toMessageDto(m: Selectable<MessagesTable>, claims: ClaimDto[]): Message
     status: m.status,
     claims,
     droppedClaims: typeof meta.dropped_claims === "number" ? meta.dropped_claims : 0,
+    removedClaims: typeof meta.removed_claims === "number" ? meta.removed_claims : 0,
     errorCode,
     createdAt: m.created_at.toISOString(),
   };

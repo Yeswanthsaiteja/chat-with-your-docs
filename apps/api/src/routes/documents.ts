@@ -16,6 +16,7 @@ import {
 } from "../documents/service.js";
 import { HttpError, notFound } from "../http/errors.js";
 import { idParam, parse } from "../http/validate.js";
+import { deleteDocument } from "../documents/delete.js";
 import { addVersion, freeSeparateName } from "../documents/versions.js";
 import { drainBlobDeletions } from "../jobs/runner.js";
 import { logger } from "../logger.js";
@@ -57,6 +58,17 @@ export function documentsRouter(db: Db, config: Config, blobs: BlobStore): Route
     });
     if (!out) throw notFound();
     res.json(out);
+  });
+
+  /** Hard delete: rows, chunks, embeddings, files, and past answer statements that cited it. */
+  r.delete("/:id", async (req, res) => {
+    const userId = currentUserId(req);
+    const id = idParam(req.params.id);
+    const out = await withUser(db, userId, (tx) => deleteDocument(tx, userId, id));
+    if (!out) throw notFound();
+    await drainBlobDeletions(db, blobs).catch((err: unknown) => logger.warn({ err: (err as Error).name }, "blob deletion deferred to worker"));
+    logger.info({ versions: out.versions, redactedClaims: out.redactedClaims, redactedMessages: out.redactedMessages }, "document deleted");
+    res.status(204).end();
   });
 
   /** Lets the UI ask "new document, new version, or duplicate?" before sending the bytes. */

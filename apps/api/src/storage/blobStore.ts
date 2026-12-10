@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, rmdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Readable } from "node:stream";
 
@@ -19,6 +19,8 @@ export interface BlobStore {
   delete(key: string): Promise<void>;
   /** Directory for in-flight uploads; on the same filesystem so putFile is an atomic rename. */
   tmpDir(): string;
+  /** After an account is deleted: remove the user's (by then empty) storage prefix. Never removes files. */
+  removeOwner(userId: string): Promise<void>;
 }
 
 const KEY_RE = /^[0-9a-f-]{36}\/[0-9a-f-]{36}$/;
@@ -34,6 +36,14 @@ export class LocalBlobStore implements BlobStore {
 
   tmpDir(): string {
     return path.join(this.root, "tmp");
+  }
+
+  async removeOwner(userId: string): Promise<void> {
+    if (!/^[0-9a-f-]{36}$/.test(userId)) throw new Error("invalid user id");
+    // rmdir (not rm -r): if a file is somehow still there, keep it for the outbox/worker rather than bypass it.
+    await rmdir(path.join(this.root, "objects", userId)).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "ENOENT" && err.code !== "ENOTEMPTY") throw err;
+    });
   }
 
   async putFile(key: string, tmpPath: string): Promise<void> {
