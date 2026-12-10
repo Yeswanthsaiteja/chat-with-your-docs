@@ -20,5 +20,13 @@ export function StatusBadge({ version }: { version: VersionDto }) {
   const p = version.progress;
   const label =
     version.status === "processing" && p && p.total > 0 ? `Processing · ${p.done}/${p.total} ${p.unit}` : LABELS[version.status];
-  return <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${STYLES[version.status]}`}>{label}</span>;
+  return (
+    <span
+      className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${STYLES[version.status]}`}
+      title={version.statusDetail ?? undefined}
+      aria-live={version.status === "processing" ? "polite" : undefined}
+    >
+      {label}
+    </span>
+  );
 }

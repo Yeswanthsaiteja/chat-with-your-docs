@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CHAT_STAGES, type ChatStage, type ConversationDetailDto, type DocumentDto, type MessageDto } from "@app/shared";
 import { apiFetch, errorMessage } from "@/lib/api";
 import { askStream } from "@/lib/sse";
+import { ScopePicker } from "./ScopePicker";
 
 const STAGE_TEXT: Record<ChatStage, string> = {
   rewriting: "Understanding the follow-up…",
@@ -89,6 +90,7 @@ export function ChatPanel({ conversationId, documents, onOpenCitation, onChanged
   if (!detail) return <div className="p-6 text-sm text-zinc-500">{error ?? "Loading…"}</div>;
   const scope = detail.conversation.documentIds;
   const ready = documents.filter((d) => d.current?.status === "ready");
+  const processing = documents.filter((d) => d.current?.status === "queued" || d.current?.status === "processing");
 
   return (
     <section className="flex h-full min-h-0 flex-col">
@@ -96,36 +98,28 @@ export function ChatPanel({ conversationId, documents, onOpenCitation, onChanged
         <h2 className="truncate font-medium" title={detail.conversation.title}>
           {detail.conversation.title}
         </h2>
-        <details className="relative text-sm">
-          <summary className="cursor-pointer select-none rounded-md border border-zinc-300 px-2 py-1 text-zinc-700 hover:bg-zinc-50">
-            {scope ? `${scope.length} document${scope.length === 1 ? "" : "s"}` : "All documents"}
-          </summary>
-          <div className="absolute right-0 z-10 mt-1 w-72 rounded-md border border-zinc-200 bg-white p-3 shadow-lg">
-            <p className="mb-2 text-xs text-zinc-500">Answer only from:</p>
-            <label className="mb-1 flex items-center gap-2">
-              <input type="checkbox" checked={!scope} onChange={() => void setScope(null)} /> All documents
-            </label>
-            {ready.map((d) => (
-              <label key={d.id} className="flex items-center gap-2 truncate">
-                <input
-                  type="checkbox"
-                  checked={Boolean(scope?.includes(d.id))}
-                  onChange={(e) => {
-                    const cur = scope ?? [];
-                    void setScope(e.target.checked ? [...cur, d.id] : cur.filter((x) => x !== d.id));
-                  }}
-                />
-                <span className="truncate">{d.name}</span>
-              </label>
-            ))}
-          </div>
-        </details>
+        <ScopePicker scope={scope} documents={documents} onChange={(ids) => void setScope(ids)} />
       </div>
 
       <div className="flex-1 space-y-5 overflow-auto px-4 py-5">
+        {scope?.length === 0 && (
+          <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            The documents this conversation was limited to have been deleted, so it can&apos;t find anything. Choose documents above, or
+            switch to All documents.
+          </p>
+        )}
         {detail.messages.length === 0 && !pending && (
           <p className="text-sm text-zinc-500">
-            Ask a question about your documents. Every statement in the answer links to the exact passage it came from.
+            {ready.length === 0
+              ? processing.length > 0
+                ? "Your documents are still being processed. You can ask once they show Ready."
+                : "You don't have any ready documents yet. Upload one first."
+              : "Ask a question about your documents. Every statement in the answer links to the exact passage it came from."}
+          </p>
+        )}
+        {processing.length > 0 && ready.length > 0 && detail.messages.length === 0 && !pending && (
+          <p className="text-xs text-zinc-400">
+            {processing.length} document{processing.length === 1 ? " is" : "s are"} still processing and won&apos;t be searched until ready.
           </p>
         )}
         {detail.messages.map((m) => (

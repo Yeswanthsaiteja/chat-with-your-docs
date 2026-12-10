@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CitationDetailDto } from "@app/shared";
 import { apiFetch } from "@/lib/api";
 
@@ -8,6 +8,8 @@ import { apiFetch } from "@/lib/api";
 export function CitationPanel({ citationId, onClose }: { citationId: string; onClose: () => void }) {
   const [detail, setDetail] = useState<CitationDetailDto | null>(null);
   const [error, setError] = useState(false);
+  const markRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setDetail(null);
@@ -22,6 +24,14 @@ export function CitationPanel({ citationId, onClose }: { citationId: string; onC
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  // Long passages: bring the highlighted quote into view. Move focus into the panel for keyboard users.
+  useEffect(() => {
+    if (detail) markRef.current?.scrollIntoView({ block: "center" });
+  }, [detail]);
+  useEffect(() => {
+    closeRef.current?.focus();
+  }, [citationId]);
 
   const c = detail?.citation;
   const passage = detail?.passage ?? null;
@@ -47,7 +57,7 @@ export function CitationPanel({ citationId, onClose }: { citationId: string; onC
             <p className="text-sm text-zinc-500">{error ? "This source is no longer available." : "Loading…"}</p>
           )}
         </div>
-        <button onClick={onClose} className="rounded px-2 py-1 text-zinc-500 hover:bg-zinc-100" aria-label="Close source panel">
+        <button ref={closeRef} onClick={onClose} className="rounded px-2 py-1 text-zinc-500 hover:bg-zinc-100" aria-label="Close source panel">
           ✕
         </button>
       </div>
@@ -62,7 +72,7 @@ export function CitationPanel({ citationId, onClose }: { citationId: string; onC
           // Plain text only: document content is never rendered as HTML or markdown.
           <p className="whitespace-pre-wrap break-words font-mono text-[13px] text-zinc-700">
             {passage.slice(0, at)}
-            <mark className="rounded bg-amber-200 px-0.5 text-zinc-900">{passage.slice(at, at + c.quote.length)}</mark>
+            <mark ref={markRef} className="rounded bg-amber-200 px-0.5 text-zinc-900">{passage.slice(at, at + c.quote.length)}</mark>
             {passage.slice(at + c.quote.length)}
           </p>
         ) : c ? (

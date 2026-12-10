@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { errorMessage, postJson } from "@/lib/api";
 
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
@@ -12,6 +12,8 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const isSignup = mode === "signup";
+  const [expired, setExpired] = useState(false);
+  useEffect(() => setExpired(new URLSearchParams(window.location.search).has("expired")), []);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -37,6 +39,11 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       <p className="mt-1 text-sm text-zinc-600">
         {isSignup ? "Your documents are private to your account." : "Welcome back."}
       </p>
+      {expired && !isSignup && (
+        <p role="status" className="mt-4 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          Your session ended. Please sign in again.
+        </p>
+      )}
       <form onSubmit={onSubmit} className="mt-6 space-y-4" noValidate>
         <label className="block">
           <span className="text-sm font-medium">Email</span>

@@ -4,13 +4,14 @@ import type { ConversationDto } from "@app/shared";
 
 interface Props {
   conversations: ConversationDto[];
+  loading?: boolean;
   activeId: string | null;
   onSelect: (id: string) => void;
   onNew: () => void;
   onDelete: (id: string) => void;
 }
 
-export function ConversationList({ conversations, activeId, onSelect, onNew, onDelete }: Props) {
+export function ConversationList({ conversations, loading, activeId, onSelect, onNew, onDelete }: Props) {
   return (
     <div>
       <div className="mb-2 flex items-center justify-between">
@@ -19,7 +20,9 @@ export function ConversationList({ conversations, activeId, onSelect, onNew, onD
           New
         </button>
       </div>
-      {conversations.length === 0 ? (
+      {loading ? (
+        <p className="text-xs text-zinc-500">Loading…</p>
+      ) : conversations.length === 0 ? (
         <p className="text-xs text-zinc-500">No conversations yet.</p>
       ) : (
         <ul className="space-y-0.5">
@@ -36,7 +39,7 @@ export function ConversationList({ conversations, activeId, onSelect, onNew, onD
                 onClick={() => {
                   if (confirm(`Delete "${c.title}"? This permanently removes its messages.`)) onDelete(c.id);
                 }}
-                className="ml-1 rounded px-1 text-xs text-zinc-400 opacity-0 hover:bg-zinc-100 hover:text-red-600 focus:opacity-100 group-hover:opacity-100"
+                className="ml-1 rounded px-1 text-xs text-zinc-400 hover:bg-zinc-100 hover:text-red-600 lg:opacity-0 lg:focus:opacity-100 lg:group-hover:opacity-100"
                 aria-label={`Delete conversation ${c.title}`}
               >
                 ✕

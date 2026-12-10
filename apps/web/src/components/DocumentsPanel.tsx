@@ -24,9 +24,17 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
   const [confirm, setConfirm] = useState<{ file: File; document: DocumentDto } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const load = useCallback(async () => {
-    const res = await apiFetch("/documents");
-    if (res.ok) setDocs(((await res.json()) as { documents: DocumentDto[] }).documents);
+    try {
+      const res = await apiFetch("/documents");
+      if (!res.ok) throw new Error(String(res.status));
+      setDocs(((await res.json()) as { documents: DocumentDto[] }).documents);
+      setLoadFailed(false);
+    } catch {
+      setLoadFailed(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -114,8 +122,30 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
     return run(() => send(file, { replaces: doc.id }));
   }
 
+  function onDrop(e: React.DragEvent) {
+    e.preventDefault();
+    setDragging(false);
+    if (busy) return;
+    const files = [...e.dataTransfer.files];
+    if (files.length === 0) return;
+    if (files.length > 1) setNotice({ kind: "info", text: "One file at a time, please: uploading the first one." });
+    void onFile(files[0]!);
+  }
+
   return (
-    <section className="mt-6">
+    <section
+      className={`rounded-md transition-colors ${dragging ? "bg-zinc-100 outline-2 outline-dashed outline-zinc-400" : ""}`}
+      onDragOver={(e) => {
+        if (![...e.dataTransfer.types].includes("Files")) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={onDrop}
+      aria-label="Your documents"
+    >
       <div className="flex items-center justify-between">
         <h2 className="text-base font-semibold">Your documents</h2>
         <label className={`cursor-pointer rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white ${busy ? "opacity-50" : ""}`}>
@@ -133,7 +163,7 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
           />
         </label>
       </div>
-      <p className="mt-1 text-xs text-zinc-500">PDF, Word (.docx), text or Markdown. Scanned PDFs aren&apos;t supported.</p>
+      <p className="mt-1 text-xs text-zinc-500">Drop a file here or use Upload. PDF, Word (.docx), text or Markdown. Scanned PDFs aren&apos;t supported.</p>
 
       {notice && (
         <p
@@ -186,11 +216,18 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
         </div>
       )}
 
-      {docs === null ? (
+      {docs === null && loadFailed ? (
+        <p className="mt-6 text-sm text-red-700">
+          Couldn&apos;t load your documents.{" "}
+          <button onClick={() => void load()} className="underline">
+            Retry
+          </button>
+        </p>
+      ) : docs === null ? (
         <p className="mt-6 text-sm text-zinc-500">Loading…</p>
       ) : docs.length === 0 ? (
         <p className="mt-6 rounded-md border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500">
-          No documents yet. Upload one to start asking questions.
+          No documents yet. Drop a file here or use Upload to start asking questions.
         </p>
       ) : (
         <ul className="mt-4 divide-y divide-zinc-100 rounded-md border border-zinc-200">
