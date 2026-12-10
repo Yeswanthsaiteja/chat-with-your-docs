@@ -104,8 +104,24 @@ export type PreflightResponse =
   | { status: "new_version"; document: DocumentDto }
   | { status: "new" };
 
+/**
+ * Multipart fields sent alongside the file. With neither, a name clash is a 409
+ * so the user decides; the UI then re-sends with one of them.
+ *  - replaces:      upload as the next version of this document (retires the current one)
+ *  - keep_separate: keep both; the new file gets a "name (2).ext" style name
+ */
+export const UploadFields = z
+  .object({
+    replaces: z.uuid().optional(),
+    keep_separate: z.literal("true").optional(),
+  })
+  .strict()
+  .refine((f) => !(f.replaces && f.keep_separate), { message: "Choose either replaces or keep_separate, not both" });
+export type UploadFields = z.infer<typeof UploadFields>;
+
 export type UploadResponse =
   | { status: "created"; document: DocumentDto }
+  | { status: "new_version"; document: DocumentDto; retiredVersionNo: number }
   | { status: "duplicate"; document: DocumentDto };
 
 // ------------------------------------------------------------------ chat
@@ -145,6 +161,8 @@ export interface CitationDto {
   page: number | null;
   section: string | null;
   quote: string;
+  /** The cited version has since been replaced by a newer one (the quote is kept as history). */
+  superseded: boolean;
 }
 
 export interface ClaimDto {

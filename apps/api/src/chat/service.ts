@@ -68,23 +68,25 @@ export async function loadMessages(tx: Tx, userId: string, conversationId: strin
     .execute();
   const citations = claims.length
     ? await tx
-        .selectFrom("claim_citations")
-        .selectAll()
-        .where("user_id", "=", userId)
+        .selectFrom("claim_citations as c")
+        .innerJoin("document_versions as v", (j) => j.onRef("v.id", "=", "c.version_id").onRef("v.user_id", "=", "c.user_id"))
+        .selectAll("c")
+        .select("v.retired_at")
+        .where("c.user_id", "=", userId)
         .where(
-          "claim_id",
+          "c.claim_id",
           "in",
           claims.map((c) => c.id),
         )
-        .orderBy("created_at")
-        .orderBy("id")
+        .orderBy("c.created_at")
+        .orderBy("c.id")
         .execute()
     : [];
 
   const citationsByClaim = new Map<string, CitationDto[]>();
   for (const c of citations) {
     const list = citationsByClaim.get(c.claim_id) ?? [];
-    list.push({ id: c.id, documentId: c.document_id, docName: c.doc_name, versionNo: c.version_no, page: c.page, section: c.section, quote: c.quote });
+    list.push({ id: c.id, documentId: c.document_id, docName: c.doc_name, versionNo: c.version_no, page: c.page, section: c.section, quote: c.quote, superseded: c.retired_at !== null });
     citationsByClaim.set(c.claim_id, list);
   }
   const claimsByMessage = new Map<string, ClaimDto[]>();

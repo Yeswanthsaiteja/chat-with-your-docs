@@ -79,9 +79,8 @@ export async function tempBlobDir(): Promise<string> {
   return mkdtemp(path.join(tmpdir(), "docchat-blobs-"));
 }
 
-export function upload(user: TestUser, filename: string, data: Buffer | string) {
-  return user.agent
-    .post("/documents")
-    .set(...XRW)
-    .attach("file", Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8"), filename);
+export function upload(user: TestUser, filename: string, data: Buffer | string, fields: Record<string, string> = {}) {
+  let req = user.agent.post("/documents").set(...XRW);
+  for (const [k, v] of Object.entries(fields)) req = req.field(k, v);
+  return req.attach("file", Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8"), filename);
 }

@@ -167,15 +167,16 @@ export function citationsRouter(db: Db, config: Config): Router {
     const row = await withUser(db, userId, (tx) =>
       tx
         .selectFrom("claim_citations as c")
+        .innerJoin("document_versions as v", (j) => j.onRef("v.id", "=", "c.version_id").onRef("v.user_id", "=", "c.user_id"))
         .leftJoin("chunks as k", (j) => j.onRef("k.id", "=", "c.chunk_id").onRef("k.user_id", "=", "c.user_id"))
-        .select(["c.id", "c.document_id", "c.doc_name", "c.version_no", "c.page", "c.section", "c.quote", "k.content"])
+        .select(["c.id", "c.document_id", "c.doc_name", "c.version_no", "c.page", "c.section", "c.quote", "k.content", "v.retired_at"])
         .where("c.id", "=", id)
         .where("c.user_id", "=", userId)
         .executeTakeFirst(),
     );
     if (!row) throw notFound();
     const body: CitationDetailDto = {
-      citation: { id: row.id, documentId: row.document_id, docName: row.doc_name, versionNo: row.version_no, page: row.page, section: row.section, quote: row.quote },
+      citation: { id: row.id, documentId: row.document_id, docName: row.doc_name, versionNo: row.version_no, page: row.page, section: row.section, quote: row.quote, superseded: row.retired_at !== null },
       passage: row.content ?? null,
     };
     res.json(body);

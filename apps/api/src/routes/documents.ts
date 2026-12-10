@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
-import { PreflightRequest, type PreflightResponse, type UploadResponse } from "@app/shared";
+import { PreflightRequest, UploadFields, type PreflightResponse, type UploadResponse } from "@app/shared";
 import { currentUserId, requireAuth } from "../auth/middleware.js";
 import type { Config } from "../config.js";
 import { withUser, type Db } from "../db/client.js";
@@ -16,12 +16,13 @@ import {
 } from "../documents/service.js";
 import { HttpError, notFound } from "../http/errors.js";
 import { idParam, parse } from "../http/validate.js";
-import { enqueueIngestion } from "../jobs/queue.js";
+import { addVersion, freeSeparateName } from "../documents/versions.js";
+import { drainBlobDeletions } from "../jobs/runner.js";
+import { logger } from "../logger.js";
 import { blobKey, type BlobStore } from "../storage/blobStore.js";
 import { cleanDisplayName, extensionOf, normalizeName } from "../uploads/names.js";
 import { receiveUpload } from "../uploads/receive.js";
 import { ALLOWED_EXTENSIONS, detectKind, MIME } from "../uploads/sniff.js";
-
 
 export function documentsRouter(db: Db, config: Config, blobs: BlobStore): Router {
   const r = Router();
@@ -82,17 +83,20 @@ export function documentsRouter(db: Db, config: Config, blobs: BlobStore): Route
     const upload = await receiveUpload(req, { tmpDir: blobs.tmpDir(), maxBytes });
     let stored: string | null = null;
     try {
-      const displayName = cleanDisplayName(upload.filename);
+      const fields = parse(UploadFields, upload.fields);
+      let displayName = cleanDisplayName(upload.filename);
       if (!displayName || !extensionOf(displayName)) throw new HttpError(400, "invalid_filename", "The file needs a name with an extension");
       const kind = await detectKind(displayName, upload.head, upload.tmpPath, upload.size);
-      const normalized = normalizeName(displayName);
 
-      // Checks that need no lock. Races are caught by unique indexes below.
+      // Checks that need no lock. Races are caught by locks and unique indexes below.
       const pre = await withUser(db, userId, async (tx) => {
         const dupId = await findLiveByHash(tx, userId, upload.sha256);
         if (dupId) return { kind: "duplicate" as const, document: (await getDocumentDto(tx, userId, dupId))! };
-        const sameName = await findByNormalizedName(tx, userId, normalized);
-        if (sameName) return { kind: "conflict" as const, document: (await getDocumentDto(tx, userId, sameName))! };
+        if (fields.replaces) {
+          return (await getDocumentDto(tx, userId, fields.replaces)) ? { kind: "ok" as const } : { kind: "missing" as const };
+        }
+        const sameName = await findByNormalizedName(tx, userId, normalizeName(displayName));
+        if (sameName && !fields.keep_separate) return { kind: "conflict" as const, document: (await getDocumentDto(tx, userId, sameName))! };
         if ((await countDocuments(tx, userId)) >= config.MAX_DOCS_PER_USER) return { kind: "quota" as const };
         return { kind: "ok" as const };
       });
@@ -101,8 +105,9 @@ export function documentsRouter(db: Db, config: Config, blobs: BlobStore): Route
         res.status(200).json(out);
         return;
       }
+      if (pre.kind === "missing") throw notFound();
       if (pre.kind === "conflict") {
-        // Confirming "this is a new version of X" arrives with versioning (milestone g).
+        // The UI asks "new version of X, or keep both?" and re-sends with `replaces` or `keep_separate`.
         throw new HttpError(409, "name_conflict", `You already have a document named "${pre.document.name}"`, { document: pre.document });
       }
       if (pre.kind === "quota") throw new HttpError(403, "quota", `You can store up to ${config.MAX_DOCS_PER_USER} documents`);
@@ -112,34 +117,54 @@ export function documentsRouter(db: Db, config: Config, blobs: BlobStore): Route
       const key = blobKey(userId, versionId);
       await blobs.putFile(key, upload.tmpPath);
       stored = key;
+      const version = {
+        versionId,
+        mime: MIME[kind],
+        sizeBytes: upload.size,
+        sha256: upload.sha256,
+        blobKey: key,
+        maxAttempts: config.JOB_MAX_ATTEMPTS,
+      };
 
-      const documentId = await withUser(db, userId, async (tx) => {
+      const result = await withUser(db, userId, async (tx) => {
+        if (fields.replaces) {
+          const added = await addVersion(tx, userId, fields.replaces, { ...version, displayName });
+          if (added.kind !== "added") return added;
+          return { kind: "added" as const, documentId: fields.replaces, retiredVersionNo: added.retiredVersionNo };
+        }
+        if (fields.keep_separate && (await findByNormalizedName(tx, userId, normalizeName(displayName)))) {
+          const free = await freeSeparateName(tx, userId, displayName);
+          if (!free) throw new HttpError(409, "name_conflict", "Too many documents with this name. Rename the file and try again.");
+          displayName = free;
+        }
         const doc = await tx
           .insertInto("documents")
-          .values({ user_id: userId, display_name: displayName, normalized_name: normalized })
+          .values({ user_id: userId, display_name: displayName, normalized_name: normalizeName(displayName) })
           .returning("id")
           .executeTakeFirstOrThrow();
-        await tx
-          .insertInto("document_versions")
-          .values({
-            id: versionId,
-            user_id: userId,
-            document_id: doc.id,
-            version_no: 1,
-            original_filename: displayName,
-            mime: MIME[kind],
-            size_bytes: upload.size,
-            sha256: upload.sha256,
-            blob_key: key,
-          })
-          .execute();
-        await enqueueIngestion(tx, userId, versionId, config.JOB_MAX_ATTEMPTS);
-        return doc.id;
+        const added = await addVersion(tx, userId, doc.id, { ...version, displayName });
+        if (added.kind === "duplicate") throw Object.assign(new Error("duplicate"), { code: "23505" }); // rolls back the new document row
+        return { kind: "added" as const, documentId: doc.id, retiredVersionNo: null };
       });
+
+      if (result.kind === "not_found") throw notFound();
+      if (result.kind === "duplicate") {
+        const document = await withUser(db, userId, (tx) => getDocumentDto(tx, userId, result.documentId));
+        res.status(200).json({ status: "duplicate", document: document! } satisfies UploadResponse);
+        return;
+      }
       stored = null; // committed: the blob now belongs to the version row
 
-      const document = await withUser(db, userId, (tx) => getDocumentDto(tx, userId, documentId));
-      const out: UploadResponse = { status: "created", document: document! };
+      // Remove the old version's file now rather than waiting for the worker. Best effort: the outbox row stays until it succeeds.
+      if (result.retiredVersionNo !== null) {
+        await drainBlobDeletions(db, blobs).catch((err: unknown) => logger.warn({ err: (err as Error).name }, "blob deletion deferred to worker"));
+      }
+
+      const document = (await withUser(db, userId, (tx) => getDocumentDto(tx, userId, result.documentId)))!;
+      const out: UploadResponse =
+        result.retiredVersionNo === null
+          ? { status: "created", document }
+          : { status: "new_version", document, retiredVersionNo: result.retiredVersionNo };
       res.status(202).json(out);
     } catch (err) {
       if ((err as { code?: string }).code === "23505") {
