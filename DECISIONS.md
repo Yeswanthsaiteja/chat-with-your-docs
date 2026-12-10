@@ -280,3 +280,29 @@ After commit the outbox is drained, the user's now-empty storage folder is remov
 Tests check every `TENANT_TABLES` entry, plus jobs, the outbox and the filesystem, for zero rows or files belonging to the user. Another user's data is checked to be untouched.
 
 *Not covered:* Postgres WAL/backups and filesystem-level recovery. The README will say so.
+
+## D30. Frontend polish: what was added, and what was deliberately left out
+
+**Added:**
+- **Upload:** drag-and-drop onto the documents panel. One file at a time, because the new-version confirm step needs a single file.
+- **Settings:** a `/settings` page for account deletion, as planned in §7. It replaced the header dialog from (h).
+- **Expired sessions:** a 401 from any non-auth API call sends the user to `/login?expired=1`, which says the session ended. This covers expiry, revocation and account deletion in another tab, instead of leaving panels stuck on errors.
+- **Narrow screens:**
+  - below `lg`, the documents/conversations column becomes a drawer;
+  - below `xl`, the source panel overlays the chat, full-screen on phones;
+  - delete buttons stay visible on touch screens, which have no hover.
+- **Scope picker:**
+  - it's a real popover that closes on an outside click or Escape;
+  - it lists documents that aren't ready yet, disabled with their status;
+  - it warns when a conversation's documents were all deleted (D28).
+- **Empty and error states:**
+  - "upload a document first" and "still processing" hints;
+  - Retry on failed document and conversation loads;
+  - status tooltips carry the failure reason.
+- **Source panel:** the highlighted quote scrolls into view in long passages, and focus moves to the panel's close button.
+
+**Not built (time):**
+- conversation rename in the UI (the API supports it);
+- multi-file upload queues;
+- dark mode;
+- a component library (plain Tailwind, per the plan).
