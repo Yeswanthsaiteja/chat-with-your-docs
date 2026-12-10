@@ -23,6 +23,13 @@ const Env = z.object({
     .default("false")
     .transform((v) => v === "true"),
 
+  SESSION_TTL_DAYS: z.coerce.number().int().positive().default(7),
+
+  // Rate limits (requests per window). In-memory store: correct for one API instance.
+  RL_LOGIN_PER_IP_15M: z.coerce.number().int().positive().default(50),
+  RL_LOGIN_PER_EMAIL_15M: z.coerce.number().int().positive().default(10),
+  RL_SIGNUP_PER_IP_1H: z.coerce.number().int().positive().default(20),
+
   BLOB_DIR: z.string().default("./data/blobs"),
 
   ANTHROPIC_API_KEY: z.string().optional(),

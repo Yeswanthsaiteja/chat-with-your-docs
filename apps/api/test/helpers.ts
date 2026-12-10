@@ -16,3 +16,41 @@ export async function insertUser(owner: Db, email = `${randomUUID()}@example.tes
   await owner.insertInto("users").values({ id, email, password_hash: "x" }).execute();
   return id;
 }
+
+// ------------------------------------------------------------------ HTTP harness
+import request from "supertest";
+import type { Express } from "express";
+import { createApp } from "../src/app.js";
+import { loadConfig, type Config } from "../src/config.js";
+
+export const WEB_ORIGIN = "http://localhost:3000";
+
+export function testConfig(overrides: Partial<Config> = {}): Config {
+  return { ...loadConfig(process.env), WEB_ORIGIN, ...overrides };
+}
+
+export function makeApp(db: Db, overrides: Partial<Config> = {}): Express {
+  return createApp({ db, config: testConfig(overrides) }) as Express;
+}
+
+export const PASSWORD = "correct horse battery staple";
+
+/** A signed-in user: a supertest agent that keeps the session cookie, plus the user's id and email. */
+export interface TestUser {
+  id: string;
+  email: string;
+  agent: ReturnType<typeof request.agent>;
+  /** "sid=<token>": the raw session cookie, for tests that replay it from another client. */
+  cookie: string;
+}
+
+/** Signs up a fresh user through the real HTTP API and returns an authenticated agent. */
+export async function signUp(app: Express, email = `u-${randomUUID()}@example.test`): Promise<TestUser> {
+  const agent = request.agent(app);
+  const res = await agent.post("/auth/signup").set("X-Requested-With", "test").send({ email, password: PASSWORD });
+  if (res.status !== 201) throw new Error(`signup failed: ${res.status} ${JSON.stringify(res.body)}`);
+  const setCookie = ([] as string[]).concat(res.headers["set-cookie"] ?? []);
+  const cookie = setCookie.find((c) => c.startsWith("sid="))?.split(";")[0];
+  if (!cookie) throw new Error("signup did not set a session cookie");
+  return { id: res.body.user.id, email, agent, cookie };
+}
