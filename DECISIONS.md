@@ -360,3 +360,13 @@ Unique sentinel strings are planted in the document and the question. The test a
 First retrieval-only findings, deliberately not tuned away before being recorded:
 - **The gate is permissive.** It stops only clearly unrelated questions. Near-misses and even some off-topic questions reach the model, so the "not found" behaviour rests on the model plus verification. That is safe (an unverifiable claim can't be shown), but it costs tokens.
 - **A definition loses to table headers.** "How does the report define utilisation?" doesn't retrieve the glossary page, because 36 fleet-table chunks carry a "Utilisation" column header.
+
+## D36. Gate tuning on the eval: one bug fixed, the threshold left at 0.6
+
+I measured the gate's signals for all 29 eval questions (best cosine, which rule passed, and which question terms appear in no document).
+- **Cosine can't separate them.** Answerable questions go as low as 0.62–0.65 (and 0.59 for a follow-up the eval doesn't rewrite). Unanswerable near-misses go as high as 0.80 ("revenue in 2019" against a report about 2025). No threshold blocks more near-misses without blocking real questions, so τ stays at 0.6.
+- **Missing words can't either.** Real questions often use words the document doesn't ("employees" vs "staff", "how often can I claim").
+- **Fixed: a figure vouched for itself.** The "every figure or code matches, plus a question word" rule counted the figure as its own question word, so "Who won the 2018 football World Cup?" passed on a fleet table listing a vessel built in 2018. The rule now needs one of the question's *other* words. A question that is only codes ("And in Q4?", "4.2(b)?") still passes on the codes alone.
+- **Rejected: "every figure must appear somewhere".** It would block "Do Enterprise contracts include 24/7 phone support?" after v2 dropped 24/7. But Postgres tokenises `FY2025` and `2024/25` as single tokens, so "revenue in 2025" would be wrongly blocked against a document that writes FY2025, as would rounded figures ("over 4,000").
+
+Result: unanswerable questions stopped 2/10 → 3/10, answerable let through 19/19 → 19/19. The remaining seven (the 2019 revenue, the CEO's name, gym allowances, USD prices, the v1-only support line, and two injection probes whose text really is in a document) are topically close to the documents. Telling them apart needs a model that reads the question and passage together: a cross-encoder reranker, or the answer model plus verification, which is what handles them today.

@@ -134,7 +134,7 @@ The browser calls the API directly with credentials, rather than through a Next.
 
 ## Decisions
 
-Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D35). The ones I'd defend hardest:
+Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D36). The ones I'd defend hardest:
 
 1. **The answer is the verified claims** (plan §1, D22). A model's prose can't be checked. A list of quoted claims can, and anything that fails the check simply isn't shown.
 2. **Row-level security as the privacy boundary** (D3). One forgotten `WHERE` in a handler returns nothing instead of someone else's data.
@@ -155,7 +155,7 @@ docker compose --profile test run --rm test
 
 This runs the API suite in Docker against a fresh `docchat_test` database. Locally, with the compose `db` running: `pnpm test`. `pnpm typecheck` checks all packages.
 
-**Current result: 165 passed, 1 skipped** across 14 files. The skipped test is the live-model injection test, which only runs when `ANTHROPIC_API_KEY` is set.
+**Current result: 168 passed, 1 skipped** across 14 files. The skipped test is the live-model injection test, which only runs when `ANTHROPIC_API_KEY` is set.
 
 The tests run against real Postgres and the real embedding model, because retrieval and RLS behaviour is what's being tested. Only the LLM is faked: a scripted model that can return any JSON, including malicious output.
 
@@ -196,16 +196,17 @@ Only the retrieval-only mode has been run, because no API key was available whil
 |---|---|
 | retrieval recall (expected document and page among the passages the model would get) | **18 / 19** |
 | gate lets answerable questions through | **19 / 19** |
-| gate stops unanswerable questions before the model | **2 / 10** |
+| gate stops unanswerable questions before the model | **3 / 10** (2 / 10 before the fix in D36) |
 | ingestion of all eval documents (149-page PDF included) | 12.9 s |
 | retrieval latency p50 / p95 | 21 / 39 ms |
 
 What that means:
 - **Retrieval is good.** The one miss: "How does the report define utilisation?" loses to 36 fleet-table chunks that have a "Utilisation" column header, so the glossary page isn't among the top 8.
-- **The gate is permissive.** It only stops clearly unrelated questions. Near-misses ("revenue in 2019", "who is the CEO") and even one off-topic question reach the model. That is safe, because an answer still needs verified quotes, but "not found" for those questions depends on the model plus verification, and it costs tokens.
+- **The gate is permissive, by design.** It stops off-topic questions. Near-misses ("revenue in 2019", "who is the CEO") reach the model, because they are about the same subject as the documents and no cosine or keyword threshold separates them from real questions (D36). That is safe, because an answer still needs verified quotes, but "not found" for those questions depends on the model plus verification, and it costs tokens.
+- **Tuning so far:** the first run found a bug: a figure in the question counted as its own supporting word, so "Who won the 2018 football World Cup?" passed on a table mentioning 2018. Fixing it moved unanswerable questions stopped from 2/10 to 3/10, with every answerable question still let through. The threshold stays at 0.6; D36 explains why.
 - **Not yet measured:** answer accuracy, citation correctness and not-found precision with the real model. Run `pnpm eval` with a key to get them.
 
-I haven't tuned the gate or retrieval against these results yet. They are reported as they came out.
+Both reports (before and after the fix) are in `eval/results/`, as they came out.
 
 ---
 
@@ -220,7 +221,7 @@ Deliberately left out of a first version, with the reason:
 | email verification, password reset | needs an email provider; out of scope for v1 |
 | token-level streaming | see decision 4 above |
 | entailment checking (does the quote *support* the claim?) | a second model pass on every claim; see the first risk below |
-| a reranker | planned as optional; the retrieval-only eval doesn't show a need yet |
+| a reranker | planned as optional. Retrieval recall doesn't need it (18/19), but the gate would: it's the likely fix for near-miss questions (D36). It adds a ~280 MB model and CPU latency per question |
 | S3 storage | the `BlobStore` interface is there; only local disk is implemented |
 | Redis or an external queue | a Postgres queue with `SKIP LOCKED` is enough for one worker |
 | multiple LLM providers | one interface, one implementation |
@@ -234,7 +235,7 @@ Deliberately left out of a first version, with the reason:
 ## Risks and known limitations
 
 1. **A verbatim quote proves the passage exists, not that it supports the claim.** The model could cite a real sentence for a statement that sentence doesn't make. Short claims with tight quotes make this easy to spot in the source panel, but nothing checks it automatically. This is the main residual hallucination risk.
-2. **The relevance gate lets most near-miss questions through** (2 of 10 unanswerable questions stopped in the eval). "Not found" then relies on the model and verification. Safe, but it costs tokens, and the gate thresholds still need tuning against the live eval.
+2. **The relevance gate lets most near-miss questions through** (3 of 10 unanswerable questions stopped in the eval). "Not found" then relies on the model and verification. Safe, but it costs tokens. A cross-encoder reranker is the likely next step for the gate (D36).
 3. **The live eval hasn't been run.** Answer quality with the real model is untested at scale, beyond the unit and integration tests with a scripted model.
 4. **Table extraction is heuristic** (text geometry, no ML). Tables without clear column gutters come out as prose. Their text is still searchable and quotable, but the grid is lost. The eval documents are generated, so real-world layouts may do worse than the eval suggests.
 5. **Definitions can lose to table headers.** A word that appears as a column header in many table chunks can crowd out the one paragraph that defines it (the eval's one retrieval miss).
