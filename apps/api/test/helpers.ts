@@ -20,7 +20,7 @@ export async function insertUser(owner: Db, email = `${randomUUID()}@example.tes
 // ------------------------------------------------------------------ HTTP harness
 import request from "supertest";
 import type { Express } from "express";
-import { createApp } from "../src/app.js";
+import { createApp, type AppDeps } from "../src/app.js";
 import { loadConfig, type Config } from "../src/config.js";
 
 export const WEB_ORIGIN = "http://localhost:3000";
@@ -35,8 +35,13 @@ export function testEmbedder() {
   return sharedEmbedder({ modelDir: c.EMBED_MODEL_DIR, allowRemote: c.EMBED_ALLOW_REMOTE });
 }
 
-export function makeApp(db: Db, overrides: Partial<Config> = {}): Express {
-  return createApp({ db, config: testConfig(overrides) }) as Express;
+/**
+ * The app under test. The answer model defaults to "not configured" so no test
+ * can reach the real API by accident (the Docker test env may carry a key);
+ * chat tests inject a ScriptedModel.
+ */
+export function makeApp(db: Db, overrides: Partial<Config> = {}, deps: Partial<Omit<AppDeps, "db" | "config">> = {}): Express {
+  return createApp({ db, config: testConfig(overrides), embedder: testEmbedder(), answerModel: unconfiguredModel, ...deps }) as Express;
 }
 
 export const PASSWORD = "correct horse battery staple";
@@ -66,6 +71,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { sharedEmbedder } from "../src/embed/embedder.js";
+import { unconfiguredModel } from "../src/chat/model.js";
 
 export const XRW = ["X-Requested-With", "test"] as const;
 

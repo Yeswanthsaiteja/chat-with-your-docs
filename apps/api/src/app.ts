@@ -7,7 +7,11 @@ import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
 import { csrfGuard } from "./http/csrf.js";
 import { errorHandler, notFoundHandler } from "./http/errors.js";
+import { AnthropicAnswerModel } from "./chat/anthropic.js";
+import { unconfiguredModel, type AnswerModel } from "./chat/model.js";
+import { sharedEmbedder, type Embedder } from "./embed/embedder.js";
 import { authRouter } from "./routes/auth.js";
+import { citationsRouter, conversationsRouter } from "./routes/conversations.js";
 import { documentsRouter } from "./routes/documents.js";
 import { LocalBlobStore, type BlobStore } from "./storage/blobStore.js";
 
@@ -15,10 +19,23 @@ export interface AppDeps {
   db: Db;
   config: Config;
   blobs?: BlobStore;
+  embedder?: Embedder;
+  /** Defaults to Claude when ANTHROPIC_API_KEY is set; tests inject a scripted fake. */
+  answerModel?: AnswerModel;
+}
+
+export function defaultAnswerModel(config: Config): AnswerModel {
+  return config.ANTHROPIC_API_KEY ? new AnthropicAnswerModel(config.ANTHROPIC_API_KEY, config.CLAUDE_MODEL) : unconfiguredModel;
 }
 
 /** Builds the Express app. Kept free of side effects (no listen) so tests can mount it. */
-export function createApp({ db, config, blobs = new LocalBlobStore(config.BLOB_DIR) }: AppDeps) {
+export function createApp({
+  db,
+  config,
+  blobs = new LocalBlobStore(config.BLOB_DIR),
+  embedder = sharedEmbedder({ modelDir: config.EMBED_MODEL_DIR, allowRemote: config.EMBED_ALLOW_REMOTE }),
+  answerModel = defaultAnswerModel(config),
+}: AppDeps) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", false);
@@ -49,6 +66,8 @@ export function createApp({ db, config, blobs = new LocalBlobStore(config.BLOB_D
 
   app.use("/auth", authRouter(db, config));
   app.use("/documents", documentsRouter(db, config, blobs));
+  app.use("/conversations", conversationsRouter(db, config, embedder, answerModel));
+  app.use("/citations", citationsRouter(db, config));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

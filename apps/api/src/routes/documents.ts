@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { Router, type Request } from "express";
+import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
-import { z } from "zod";
 import { PreflightRequest, type PreflightResponse, type UploadResponse } from "@app/shared";
 import { currentUserId, requireAuth } from "../auth/middleware.js";
 import type { Config } from "../config.js";
@@ -16,21 +15,13 @@ import {
   listVersions,
 } from "../documents/service.js";
 import { HttpError, notFound } from "../http/errors.js";
-import { parse } from "../http/validate.js";
+import { idParam, parse } from "../http/validate.js";
 import { enqueueIngestion } from "../jobs/queue.js";
 import { blobKey, type BlobStore } from "../storage/blobStore.js";
 import { cleanDisplayName, extensionOf, normalizeName } from "../uploads/names.js";
 import { receiveUpload } from "../uploads/receive.js";
 import { ALLOWED_EXTENSIONS, detectKind, MIME } from "../uploads/sniff.js";
 
-const Id = z.uuid();
-
-/** Invalid ids are indistinguishable from someone else's ids: both are 404. */
-function idParam(req: Request): string {
-  const r = Id.safeParse(req.params.id);
-  if (!r.success) throw notFound();
-  return r.data;
-}
 
 export function documentsRouter(db: Db, config: Config, blobs: BlobStore): Router {
   const r = Router();
@@ -57,7 +48,7 @@ export function documentsRouter(db: Db, config: Config, blobs: BlobStore): Route
 
   r.get("/:id", async (req, res) => {
     const userId = currentUserId(req);
-    const id = idParam(req);
+    const id = idParam(req.params.id);
     const out = await withUser(db, userId, async (tx) => {
       const document = await getDocumentDto(tx, userId, id);
       if (!document) return null;

@@ -38,6 +38,7 @@ const Env = z.object({
   MAX_UPLOAD_MB: z.coerce.number().positive().default(50),
   MAX_PDF_PAGES: z.coerce.number().int().positive().default(500),
   MAX_DOCS_PER_USER: z.coerce.number().int().positive().default(200),
+  RL_CHAT_PER_USER_MIN: z.coerce.number().int().positive().default(20),
   RL_UPLOAD_PER_USER_1H: z.coerce.number().int().positive().default(60),
 
   // Ingestion queue
