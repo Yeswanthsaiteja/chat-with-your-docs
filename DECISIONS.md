@@ -390,3 +390,17 @@ To check for overfitting I wrote 15 more questions *before* looking at any score
 The probe scripts were throwaway, not committed. The held-out questions are listed here so the measurement can be repeated:
 answerable: Starter plan users; what a day rate is; what LTIF measures; who approves remote work; where to submit it; the monthly internet allowance; appealing a refusal; what counts as off-hire.
 not found: phone support on the Team plan; vacation days; who chairs the board; an annual Pro discount; working from another country; dividend per share; the late-payment interest rate.
+
+## D38. Acronyms open the gate: the fix for "What does LTIF measure?"
+
+D37 found that the gate blocked a real question: "What does LTIF measure?" has a cosine of 0.53, and "measure" isn't in the glossary line "LTIF: lost-time injuries per million hours worked", so the all-words rule failed too.
+
+**The rule:** the gate also passes when a chunk contains **every** all-caps acronym in the question (2–10 capital letters: LTIF, EBITDA, KPI), even if the question's other words aren't in the documents. An acronym is about as distinctive as a question term gets: if the user's documents contain it, the question isn't off-topic. Tokens with digits are codes, which have their own rule (D36), so `SKU-0137` isn't treated as the acronym `SKU`.
+
+**Rejected, the broader version:** "ignore question words that appear nowhere in the documents, and pass if the rest co-occur with a rare one". It would also fix defined terms written in lower case, but it needs a tuned rarity cutoff and would reopen near-misses like "What was the group's dividend per **share**?" (the glossary defines utilisation as a "share of calendar days").
+
+**Measured** on the 29 eval and 15 held-out questions (D37): only the LTIF question changes, from blocked to passed. Every near-miss that was stopped before is still stopped, and the eval report is unchanged (3/10 stopped, 19/19 let through).
+
+**Known gaps:**
+- Acronyms that are also English stop words (IT, US) are dropped by Postgres's English configuration, so "Who runs IT?" can't use this rule.
+- Lower-case defined terms with a differently worded question ("what counts as off-hire?" passes today on cosine, but not by any lexical rule) still depend on the cosine.

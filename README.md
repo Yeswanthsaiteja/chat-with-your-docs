@@ -134,7 +134,7 @@ The browser calls the API directly with credentials, rather than through a Next.
 
 ## Decisions
 
-Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D37). The ones I'd defend hardest:
+Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D38). The ones I'd defend hardest:
 
 1. **The answer is the verified claims** (plan §1, D22). A model's prose can't be checked. A list of quoted claims can, and anything that fails the check simply isn't shown.
 2. **Row-level security as the privacy boundary** (D3). One forgotten `WHERE` in a handler returns nothing instead of someone else's data.
@@ -155,7 +155,7 @@ docker compose --profile test run --rm test
 
 This runs the API suite in Docker against a fresh `docchat_test` database. Locally, with the compose `db` running: `pnpm test`. `pnpm typecheck` checks all packages.
 
-**Current result: 168 passed, 1 skipped** across 14 files. The skipped test is the live-model injection test, which only runs when `ANTHROPIC_API_KEY` is set.
+**Current result: 170 passed, 1 skipped** across 14 files. The skipped test is the live-model injection test, which only runs when `ANTHROPIC_API_KEY` is set.
 
 The tests run against real Postgres and the real embedding model, because retrieval and RLS behaviour is what's being tested. Only the LLM is faked: a scripted model that can return any JSON, including malicious output.
 
@@ -235,7 +235,7 @@ Deliberately left out of a first version, with the reason:
 ## Risks and known limitations
 
 1. **A verbatim quote proves the passage exists, not that it supports the claim.** The model could cite a real sentence for a statement that sentence doesn't make. Short claims with tight quotes make this easy to spot in the source panel, but nothing checks it automatically. This is the main residual hallucination risk.
-2. **The relevance gate lets most near-miss questions through** (3 of 10 unanswerable questions stopped in the eval). "Not found" then relies on the model and verification. Safe, but it costs tokens. Two cross-encoder rerankers were measured as a replacement and didn't separate them either (D37). The gate also has a known false negative: short questions built around an acronym or defined term ("What does LTIF measure?") can be blocked when the definition uses different words.
+2. **The relevance gate lets most near-miss questions through** (3 of 10 unanswerable questions stopped in the eval). "Not found" then relies on the model and verification. Safe, but it costs tokens. Two cross-encoder rerankers were measured as a replacement and didn't separate them either (D37). Short questions about an acronym ("What does LTIF measure?") used to be blocked when the definition used different words; an acronym rule now lets them through (D38). Acronyms that are also English stop words (IT, US) still can't use it.
 3. **The live eval hasn't been run.** Answer quality with the real model is untested at scale, beyond the unit and integration tests with a scripted model.
 4. **Table extraction is heuristic** (text geometry, no ML). Tables without clear column gutters come out as prose. Their text is still searchable and quotable, but the grid is lost. The eval documents are generated, so real-world layouts may do worse than the eval suggests.
 5. **Definitions can lose to table headers.** A word that appears as a column header in many table chunks can crowd out the one paragraph that defines it (the eval's one retrieval miss).
