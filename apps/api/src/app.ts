@@ -8,14 +8,17 @@ import type { Db } from "./db/client.js";
 import { csrfGuard } from "./http/csrf.js";
 import { errorHandler, notFoundHandler } from "./http/errors.js";
 import { authRouter } from "./routes/auth.js";
+import { documentsRouter } from "./routes/documents.js";
+import { LocalBlobStore, type BlobStore } from "./storage/blobStore.js";
 
 export interface AppDeps {
   db: Db;
   config: Config;
+  blobs?: BlobStore;
 }
 
 /** Builds the Express app. Kept free of side effects (no listen) so tests can mount it. */
-export function createApp({ db, config }: AppDeps) {
+export function createApp({ db, config, blobs = new LocalBlobStore(config.BLOB_DIR) }: AppDeps) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", false);
@@ -45,6 +48,7 @@ export function createApp({ db, config }: AppDeps) {
   });
 
   app.use("/auth", authRouter(db, config));
+  app.use("/documents", documentsRouter(db, config, blobs));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -53,3 +53,57 @@ export type UserDto = z.infer<typeof UserDto>;
 
 export const AuthResponse = z.object({ user: UserDto });
 export type AuthResponse = z.infer<typeof AuthResponse>;
+
+// ------------------------------------------------------------------ documents
+
+export const VERSION_STATUSES = ["queued", "processing", "ready", "failed", "unsupported"] as const;
+export type VersionStatus = (typeof VERSION_STATUSES)[number];
+
+export interface VersionDto {
+  id: string;
+  versionNo: number;
+  filename: string;
+  mime: string;
+  sizeBytes: number;
+  pageCount: number | null;
+  status: VersionStatus;
+  /** Human-readable reason for failed/unsupported; never document content. */
+  statusDetail: string | null;
+  progress: { done: number; total: number; unit: string } | null;
+  createdAt: string;
+  retiredAt: string | null;
+}
+
+export interface DocumentDto {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  /** The live version. Null only transiently. */
+  current: VersionDto | null;
+  versionCount: number;
+}
+
+export const PreflightRequest = z
+  .object({
+    filename: z.string().min(1).max(500),
+    size: z.number().int().nonnegative(),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/i, "sha256 must be 64 hex characters"),
+  })
+  .strict();
+export type PreflightRequest = z.infer<typeof PreflightRequest>;
+
+/**
+ * What would happen if this file were uploaded:
+ *  - duplicate:   these exact bytes are already a live version; nothing to do
+ *  - new_version: a document with this name exists; the user must confirm "new version of X"
+ *  - new:         a new document
+ */
+export type PreflightResponse =
+  | { status: "duplicate"; document: DocumentDto }
+  | { status: "new_version"; document: DocumentDto }
+  | { status: "new" };
+
+export type UploadResponse =
+  | { status: "created"; document: DocumentDto }
+  | { status: "duplicate"; document: DocumentDto };
