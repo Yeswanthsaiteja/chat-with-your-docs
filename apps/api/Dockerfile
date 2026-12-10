@@ -12,10 +12,17 @@ COPY apps/api/package.json apps/api/
 COPY packages/shared/package.json packages/shared/
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile --filter "@app/api..."
 
+# ---- embedding model, downloaded once at build time (pinned revision + sha256 check)
+FROM deps AS models
+COPY apps/api/scripts/fetch-model.mjs apps/api/scripts/
+RUN cd apps/api && node scripts/fetch-model.mjs /models
+
 # ---- test image: full dev deps + sources. `docker compose --profile test run --rm test`
 FROM deps AS test
 COPY packages/shared packages/shared
 COPY apps/api apps/api
+COPY --from=models /models /models
+ENV EMBED_MODEL_DIR=/models EMBED_ALLOW_REMOTE=false
 WORKDIR /repo/apps/api
 CMD ["pnpm", "test"]
 
@@ -27,8 +34,9 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm --filter @app/api deploy 
 
 # ---- runtime (api, worker and migrate all use this image)
 FROM node:22-bookworm-slim AS runtime
-ENV NODE_ENV=production BLOB_DIR=/data/blobs
+ENV NODE_ENV=production BLOB_DIR=/data/blobs EMBED_MODEL_DIR=/app/models EMBED_ALLOW_REMOTE=false
 WORKDIR /app
+COPY --from=models /models ./models
 COPY --from=build /out/package.json ./package.json
 COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /repo/apps/api/dist ./dist

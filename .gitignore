@@ -13,3 +13,6 @@ eval/results/
 .DS_Store
 *.log
 next-env.d.ts
+
+# local embedding model cache (baked into the image at build time)
+.models/
