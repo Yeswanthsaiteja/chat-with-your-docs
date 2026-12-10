@@ -134,7 +134,7 @@ The browser calls the API directly with credentials, rather than through a Next.
 
 ## Decisions
 
-Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D36). The ones I'd defend hardest:
+Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D37). The ones I'd defend hardest:
 
 1. **The answer is the verified claims** (plan §1, D22). A model's prose can't be checked. A list of quoted claims can, and anything that fails the check simply isn't shown.
 2. **Row-level security as the privacy boundary** (D3). One forgotten `WHERE` in a handler returns nothing instead of someone else's data.
@@ -221,7 +221,7 @@ Deliberately left out of a first version, with the reason:
 | email verification, password reset | needs an email provider; out of scope for v1 |
 | token-level streaming | see decision 4 above |
 | entailment checking (does the quote *support* the claim?) | a second model pass on every claim; see the first risk below |
-| a reranker | planned as optional. Retrieval recall doesn't need it (18/19), but the gate would: it's the likely fix for near-miss questions (D36). It adds a ~280 MB model and CPU latency per question |
+| a reranker | measured as a gate and rejected (D37): neither MiniLM nor bge-reranker-base separates real questions from near-misses on the eval documents, and a wrongly blocked question loses a real answer |
 | S3 storage | the `BlobStore` interface is there; only local disk is implemented |
 | Redis or an external queue | a Postgres queue with `SKIP LOCKED` is enough for one worker |
 | multiple LLM providers | one interface, one implementation |
@@ -235,7 +235,7 @@ Deliberately left out of a first version, with the reason:
 ## Risks and known limitations
 
 1. **A verbatim quote proves the passage exists, not that it supports the claim.** The model could cite a real sentence for a statement that sentence doesn't make. Short claims with tight quotes make this easy to spot in the source panel, but nothing checks it automatically. This is the main residual hallucination risk.
-2. **The relevance gate lets most near-miss questions through** (3 of 10 unanswerable questions stopped in the eval). "Not found" then relies on the model and verification. Safe, but it costs tokens. A cross-encoder reranker is the likely next step for the gate (D36).
+2. **The relevance gate lets most near-miss questions through** (3 of 10 unanswerable questions stopped in the eval). "Not found" then relies on the model and verification. Safe, but it costs tokens. Two cross-encoder rerankers were measured as a replacement and didn't separate them either (D37). The gate also has a known false negative: short questions built around an acronym or defined term ("What does LTIF measure?") can be blocked when the definition uses different words.
 3. **The live eval hasn't been run.** Answer quality with the real model is untested at scale, beyond the unit and integration tests with a scripted model.
 4. **Table extraction is heuristic** (text geometry, no ML). Tables without clear column gutters come out as prose. Their text is still searchable and quotable, but the grid is lost. The eval documents are generated, so real-world layouts may do worse than the eval suggests.
 5. **Definitions can lose to table headers.** A word that appears as a column header in many table chunks can crowd out the one paragraph that defines it (the eval's one retrieval miss).

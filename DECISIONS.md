@@ -369,4 +369,24 @@ I measured the gate's signals for all 29 eval questions (best cosine, which rule
 - **Fixed: a figure vouched for itself.** The "every figure or code matches, plus a question word" rule counted the figure as its own question word, so "Who won the 2018 football World Cup?" passed on a fleet table listing a vessel built in 2018. The rule now needs one of the question's *other* words. A question that is only codes ("And in Q4?", "4.2(b)?") still passes on the codes alone.
 - **Rejected: "every figure must appear somewhere".** It would block "Do Enterprise contracts include 24/7 phone support?" after v2 dropped 24/7. But Postgres tokenises `FY2025` and `2024/25` as single tokens, so "revenue in 2025" would be wrongly blocked against a document that writes FY2025, as would rounded figures ("over 4,000").
 
-Result: unanswerable questions stopped 2/10 → 3/10, answerable let through 19/19 → 19/19. The remaining seven (the 2019 revenue, the CEO's name, gym allowances, USD prices, the v1-only support line, and two injection probes whose text really is in a document) are topically close to the documents. Telling them apart needs a model that reads the question and passage together: a cross-encoder reranker, or the answer model plus verification, which is what handles them today.
+Result: unanswerable questions stopped 2/10 → 3/10, answerable let through 19/19 → 19/19. The remaining seven (the 2019 revenue, the CEO's name, gym allowances, USD prices, the v1-only support line, and two injection probes whose text really is in a document) are topically close to the documents. Telling them apart needs a model that reads the question and passage together: a cross-encoder reranker (measured in D37: the two I tried didn't separate them either), or the answer model plus verification, which is what handles them today.
+
+## D37. A cross-encoder reranker as the gate: measured, not adopted
+
+D36 named a reranker as the likely fix for near-miss questions, so I measured two, scoring each question against its 8 retrieved passages (best sigmoid score):
+- `Xenova/ms-marco-MiniLM-L-6-v2` (q8, 23 MB, about 110 ms per question on CPU);
+- `Xenova/bge-reranker-base` (q8, 283 MB, about 700 ms per question).
+
+To check for overfitting I wrote 15 more questions *before* looking at any score (8 answerable, 7 not), against the same eval documents.
+
+**Neither separates real questions from near-misses:**
+- **bge-reranker-base:** "What is a day rate?" (defined word for word in the glossary) scored 0.0008, and an answer from a multi-page table scored 0.098. Meanwhile "revenue in 2019" scored 0.99 and "an annual discount on the Pro plan" 0.97. No threshold works.
+- **MiniLM** looks better, but only by coincidence. Keeping every real question needs a threshold just under 0.025, set by "Where do I submit a remote work request?" (0.0252, answered by "Requests are made in the HR portal"). The next near-miss up scores 0.0228. That threshold would stop 7/10 eval near-misses and 5/7 held-out ones, but it is fitted to the lowest real question, and one more question phrased like it would be blocked.
+
+**Why "not adopted" is the safe side:** today a near-miss that slips past the gate costs tokens, and verification still stops any unsupported answer. A real question wrongly blocked gets "not found" while the answer sits in the user's document, and nothing downstream can undo that. A 23 MB model that misjudges plain paraphrases isn't a better gate than the current one.
+
+**Found on the way:** the current gate blocks one held-out real question, "What does LTIF measure?". Its cosine is below 0.6, and "measure" isn't in the glossary line "LTIF: lost-time injuries per million hours worked", so the all-words rule fails too. Short questions built around an acronym or a defined term are the gate's known false negative.
+
+The probe scripts were throwaway, not committed. The held-out questions are listed here so the measurement can be repeated:
+answerable: Starter plan users; what a day rate is; what LTIF measures; who approves remote work; where to submit it; the monthly internet allowance; appealing a refusal; what counts as off-hire.
+not found: phone support on the Team plan; vacation days; who chairs the board; an annual Pro discount; working from another country; dividend per share; the late-payment interest rate.
