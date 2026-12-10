@@ -1,0 +1,268 @@
+import { sql } from "kysely";
+import type { Tx } from "../db/client.js";
+import { toVectorLiteral, type Embedder } from "../embed/embedder.js";
+import type { PageSpan } from "../ingest/chunker.js";
+
+export interface RetrievedChunk {
+  id: string;
+  versionId: string;
+  documentId: string;
+  docName: string;
+  versionNo: number;
+  ordinal: number;
+  kind: "text" | "table";
+  headingPath: string | null;
+  pageStart: number | null;
+  pageEnd: number | null;
+  pageSpans: PageSpan[] | null;
+  content: string;
+  /** Cosine similarity to the query (null if only the lexical arm found it). */
+  cosine: number | null;
+  /** 1-based ranks in each arm (null = not in that arm's candidates). */
+  vecRank: number | null;
+  lexRank: number | null;
+  score: number;
+  /** Added because it continues a retrieved table, not because it matched. */
+  stitched: boolean;
+}
+
+export type GateReason = "vector" | "lexical_all_terms" | "lexical_codes" | null;
+
+export interface RetrievalResult {
+  chunks: RetrievedChunk[];
+  gate: { passed: boolean; reason: GateReason; maxCosine: number | null };
+}
+
+export interface RetrievalOptions {
+  candidates: number;
+  topK: number;
+  rrfK: number;
+  minCosine: number;
+  /** Restrict to these documents (their current ready version). Undefined = all of the user's documents. */
+  documentIds?: string[];
+  /** Max neighbouring parts of a split table to add. */
+  maxStitched?: number;
+}
+
+/** Word tokens only (letters/digits), so the OR tsquery we build can't contain query syntax. */
+export function orQueryText(q: string): string {
+  return (q.normalize("NFKC").match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, 32).join(" | ");
+}
+
+/**
+ * Tokens that must match exactly: anything with a digit (figures, dates, clause
+ * numbers like 4.2(b), codes like SKU-0042). Postgres splits "1,250,000" into
+ * 1/250/000, so each becomes a phrase query (adjacent, in order).
+ */
+export function exactTokens(q: string): string[] {
+  const out = new Set<string>();
+  for (const raw of q.normalize("NFKC").split(/\s+/)) {
+    const t = raw.replace(/^[^\p{L}\p{N}$€£(]+|[^\p{L}\p{N})%]+$/gu, "");
+    if (/\d/.test(t) && t.length <= 40) out.add(t);
+  }
+  return [...out].slice(0, 8);
+}
+
+/**
+ * Hybrid retrieval in one round trip, inside the caller's withUser transaction
+ * (RLS applies; user_id and the live-version filter are also explicit).
+ *  - vector arm: top-N by cosine over bge embeddings (HNSW, iterative scan so filtering doesn't starve it);
+ *  - lexical arm: top-N by ts_rank_cd over an OR of the query's words (english stemming)
+ *    plus exact phrase matches of figures/codes ('simple' config on the raw content);
+ *  - Reciprocal Rank Fusion: score = Σ 1/(k + rank).
+ * RRF scores are relative, so the relevance gate uses absolute signals instead:
+ * best cosine ≥ τ, or a chunk containing every content word of the question
+ * (≥ 2 words), or every exact figure/code plus some query word.
+ */
+export async function retrieve(
+  tx: Tx,
+  userId: string,
+  query: string,
+  embedder: Embedder,
+  opts: RetrievalOptions,
+): Promise<RetrievalResult> {
+  const qvec = toVectorLiteral(await embedder.embedQuery(query));
+  const orText = orQueryText(query);
+  const codes = exactTokens(query);
+  const docFilter = opts.documentIds ? sql`and v.document_id = any(${opts.documentIds}::uuid[])` : sql``;
+
+  // Filtered HNSW: keep scanning the graph until enough rows pass the filter.
+  await sql`set local hnsw.iterative_scan = relaxed_order`.execute(tx);
+  await sql`set local hnsw.ef_search = ${sql.lit(Math.max(100, opts.candidates * 2))}`.execute(tx);
+
+  const rows = await sql<{
+    id: string;
+    cosine: number | null;
+    vec_rank: number | null;
+    lex_rank: number | null;
+    score: number;
+    max_cosine: number | null;
+    any_all_terms: boolean;
+    any_all_codes: boolean;
+    en_nodes: number;
+    version_id: string;
+    document_id: string;
+    doc_name: string;
+    version_no: number;
+    ordinal: number;
+    kind: "text" | "table";
+    heading_path: string | null;
+    page_start: number | null;
+    page_end: number | null;
+    page_spans: PageSpan[] | null;
+    content: string;
+  }>`
+    with q as (
+      select ${qvec}::vector as v,
+             to_tsquery('english', ${orText}) as any_en,
+             plainto_tsquery('english', ${query}) as all_en
+    ),
+    codes as (select phraseto_tsquery('simple', t) as cq from unnest(${codes}::text[]) as t),
+    live as (
+      select v.id from document_versions v
+      where v.user_id = ${userId} and v.retired_at is null and v.status = 'ready' ${docFilter}
+    ),
+    vec as materialized (
+      select c.id, c.embedding <=> q.v as dist
+      from chunks c, q
+      where c.user_id = ${userId} and c.embedding is not null and c.version_id in (select id from live)
+      order by c.embedding <=> q.v
+      limit ${opts.candidates}
+    ),
+    lex as materialized (
+      select c.id,
+             ts_rank_cd(c.tsv, q.any_en) + (select count(*) from codes where c.tsv_simple @@ codes.cq) as lr,
+             (numnode(q.all_en) > 0 and c.tsv @@ q.all_en) as all_terms,
+             (exists (select 1 from codes)
+               and not exists (select 1 from codes where not c.tsv_simple @@ codes.cq)
+               and c.tsv @@ q.any_en) as all_codes
+      from chunks c, q
+      where c.user_id = ${userId} and c.version_id in (select id from live)
+        and (c.tsv @@ q.any_en or exists (select 1 from codes where c.tsv_simple @@ codes.cq))
+      order by lr desc
+      limit ${opts.candidates}
+    ),
+    rv as (select id, dist, row_number() over (order by dist) as r from vec),
+    rl as (select id, all_terms, all_codes, row_number() over (order by lr desc) as r from lex),
+    fused as (
+      select coalesce(rv.id, rl.id) as id,
+             1 - rv.dist as cosine,
+             rv.r as vec_rank,
+             rl.r as lex_rank,
+             coalesce(1.0 / (${opts.rrfK} + rv.r), 0) + coalesce(1.0 / (${opts.rrfK} + rl.r), 0) as score,
+             max(1 - rv.dist) over () as max_cosine,
+             coalesce(bool_or(rl.all_terms) over (), false) as any_all_terms,
+             coalesce(bool_or(rl.all_codes) over (), false) as any_all_codes
+      from rv full outer join rl on rv.id = rl.id
+    )
+    select f.id, f.cosine::float8 as cosine, f.vec_rank::int as vec_rank, f.lex_rank::int as lex_rank,
+           f.score::float8 as score, f.max_cosine::float8 as max_cosine, f.any_all_terms, f.any_all_codes,
+           (select numnode(all_en) from q)::int as en_nodes,
+           c.version_id, v.document_id, d.display_name as doc_name, v.version_no, c.ordinal, c.kind,
+           c.heading_path, c.page_start, c.page_end, c.page_spans, c.content
+    from fused f
+    join chunks c on c.id = f.id and c.user_id = ${userId}
+    join document_versions v on v.id = c.version_id and v.user_id = ${userId}
+    join documents d on d.id = v.document_id and d.user_id = ${userId}
+    order by f.score desc, f.vec_rank nulls last
+    limit ${opts.topK}
+  `.execute(tx);
+
+  const r0 = rows.rows[0];
+  const maxCosine = r0?.max_cosine ?? null;
+  // numnode counts operators too: n terms joined by & have 2n-1 nodes, so >= 3 means >= 2 content words.
+  const reason: GateReason = !r0
+    ? null
+    : maxCosine !== null && maxCosine >= opts.minCosine
+      ? "vector"
+      : r0.any_all_terms && r0.en_nodes >= 3
+        ? "lexical_all_terms"
+        : r0.any_all_codes
+          ? "lexical_codes"
+          : null;
+
+  const chunks: RetrievedChunk[] = rows.rows.map((r) => ({
+    id: r.id,
+    versionId: r.version_id,
+    documentId: r.document_id,
+    docName: r.doc_name,
+    versionNo: r.version_no,
+    ordinal: r.ordinal,
+    kind: r.kind,
+    headingPath: r.heading_path,
+    pageStart: r.page_start,
+    pageEnd: r.page_end,
+    pageSpans: r.page_spans,
+    content: r.content,
+    cosine: r.cosine,
+    vecRank: r.vec_rank,
+    lexRank: r.lex_rank,
+    score: r.score,
+    stitched: false,
+  }));
+
+  if (reason) chunks.push(...(await stitchTableParts(tx, userId, chunks, opts.maxStitched ?? 3)));
+  return { chunks: reason ? chunks : [], gate: { passed: reason !== null, reason, maxCosine } };
+}
+
+/** The markdown header (caption + header row + separator) a split table repeats in every part. */
+export function tableHeader(content: string): string | null {
+  const lines = content.split("\n");
+  const sep = lines.findIndex((l) => /^\|( --- \|)+$/.test(l));
+  return sep > 0 ? lines.slice(0, sep + 1).join("\n") : null;
+}
+
+/**
+ * A question about a big table often matches one part of it (say rows 1-40)
+ * while the answer needs the neighbouring part. Add adjacent parts of the same
+ * table (same version, adjacent ordinal, same repeated header).
+ */
+async function stitchTableParts(tx: Tx, userId: string, hits: RetrievedChunk[], max: number): Promise<RetrievedChunk[]> {
+  const tables = hits.filter((h) => h.kind === "table" && tableHeader(h.content));
+  if (tables.length === 0 || max <= 0) return [];
+  const have = new Set(hits.map((h) => `${h.versionId}:${h.ordinal}`));
+  const wanted = tables.flatMap((t) => [t.ordinal - 1, t.ordinal + 1].map((o) => ({ t, o }))).filter(({ t, o }) => !have.has(`${t.versionId}:${o}`));
+  if (wanted.length === 0) return [];
+
+  const rows = await tx
+    .selectFrom("chunks as c")
+    .innerJoin("document_versions as v", (j) => j.onRef("v.id", "=", "c.version_id").onRef("v.user_id", "=", "c.user_id"))
+    .innerJoin("documents as d", (j) => j.onRef("d.id", "=", "v.document_id").onRef("d.user_id", "=", "v.user_id"))
+    .select([
+      "c.id", "c.version_id", "c.ordinal", "c.kind", "c.heading_path", "c.page_start", "c.page_end", "c.page_spans", "c.content",
+      "v.document_id", "v.version_no", "d.display_name",
+    ])
+    .where("c.user_id", "=", userId)
+    .where("c.kind", "=", "table")
+    .where("v.retired_at", "is", null)
+    .where((eb) => eb.or(wanted.map(({ t, o }) => eb.and([eb("c.version_id", "=", t.versionId), eb("c.ordinal", "=", o)]))))
+    .execute();
+
+  const out: RetrievedChunk[] = [];
+  for (const { t, o } of wanted) {
+    if (out.length >= max) break;
+    const r = rows.find((x) => x.version_id === t.versionId && x.ordinal === o);
+    if (!r || tableHeader(r.content) !== tableHeader(t.content) || have.has(`${r.version_id}:${o}`)) continue;
+    have.add(`${r.version_id}:${o}`);
+    out.push({
+      id: r.id,
+      versionId: r.version_id,
+      documentId: r.document_id,
+      docName: r.display_name,
+      versionNo: r.version_no,
+      ordinal: r.ordinal,
+      kind: "table",
+      headingPath: r.heading_path,
+      pageStart: r.page_start,
+      pageEnd: r.page_end,
+      pageSpans: r.page_spans as PageSpan[] | null,
+      content: r.content,
+      cosine: null,
+      vecRank: null,
+      lexRank: null,
+      score: 0,
+      stitched: true,
+    });
+  }
+  return out;
+}

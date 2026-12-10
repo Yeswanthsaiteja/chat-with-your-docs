@@ -1,0 +1,143 @@
+import { rm } from "node:fs/promises";
+import type { Express } from "express";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { withUser, type Db } from "../src/db/client.js";
+import { createIngestProcessor } from "../src/ingest/processor.js";
+import { runOneJob } from "../src/jobs/runner.js";
+import { exactTokens, orQueryText, retrieve, tableHeader, type RetrievalOptions } from "../src/retrieval/search.js";
+import { LocalBlobStore } from "../src/storage/blobStore.js";
+import { makeLongTablePdf, makeReportPdf } from "./fixtures.js";
+import { appDb, makeApp, ownerDb, signUp, tempBlobDir, testConfig, testEmbedder, upload, type TestUser } from "./helpers.js";
+import { HANDBOOK_MD, IRRELEVANT_QUESTIONS, RELEVANT_QUESTIONS } from "./retrieval-fixtures.js";
+
+const OPTS: RetrievalOptions = { candidates: 40, topK: 8, rrfK: 60, minCosine: testConfig().RETRIEVAL_MIN_COSINE };
+
+describe("hybrid retrieval", () => {
+  let db: Db;
+  let owner: Db;
+  let app: Express;
+  let blobDir: string;
+  let alice: TestUser;
+  let bob: TestUser;
+  const docs: Record<string, string> = {};
+  const embedder = testEmbedder();
+
+  const search = (u: TestUser, q: string, o: Partial<RetrievalOptions> = {}) =>
+    withUser(db, u.id, (tx) => retrieve(tx, u.id, q, embedder, { ...OPTS, ...o }));
+  const drain = async () => {
+    const deps = { db, blobs: new LocalBlobStore(blobDir), config: testConfig({ BLOB_DIR: blobDir }), processor: createIngestProcessor({ embedder }), workerId: "t" };
+    while (await runOneJob(deps));
+  };
+  const add = async (u: TestUser, name: string, body: string | Buffer) => {
+    const res = await upload(u, name, body);
+    docs[`${u.email}:${name}`] = res.body.document.id;
+    return res.body.document.id as string;
+  };
+
+  beforeAll(async () => {
+    db = appDb();
+    owner = ownerDb();
+    blobDir = await tempBlobDir();
+    app = makeApp(db, { BLOB_DIR: blobDir });
+    alice = await signUp(app);
+    bob = await signUp(app);
+    await add(alice, "handbook.md", HANDBOOK_MD);
+    await add(alice, "report.pdf", makeReportPdf());
+    await add(alice, "inventory.pdf", makeLongTablePdf(150));
+    await drain();
+  }, 120_000);
+  afterAll(async () => {
+    await db.destroy();
+    await owner.destroy();
+    await rm(blobDir, { recursive: true, force: true });
+  });
+
+  it.each(RELEVANT_QUESTIONS)("passes the gate and finds the answer for: %s", async (q) => {
+    const r = await search(alice, q);
+    expect(r.gate.passed).toBe(true);
+    expect(r.chunks[0]!.docName).toBe("handbook.md");
+  });
+
+  it("puts the right passage first for a paraphrased question", async () => {
+    const r = await search(alice, "When does dental coverage begin?");
+    expect(r.gate.reason).toBe("vector");
+    expect(r.chunks[0]!.content).toContain("Dental cover starts after 90 days");
+    expect(r.chunks[0]!.headingPath).toBe("Northwind Employee Handbook > Benefits");
+  });
+
+  it.each(IRRELEVANT_QUESTIONS)("refuses (gate closed, no chunks) for: %s", async (q) => {
+    const r = await search(alice, q);
+    expect(r.gate.passed).toBe(false);
+    expect(r.chunks).toEqual([]);
+    expect(r.gate.maxCosine).toBeLessThan(OPTS.minCosine);
+  });
+
+  it("finds an exact figure in a table through the lexical arm", async () => {
+    const r = await search(alice, "Which region had 830,100?");
+    expect(r.gate.passed).toBe(true);
+    expect(r.chunks[0]!.kind).toBe("table");
+    expect(r.chunks[0]!.content).toContain("| Europe | 830,100 |");
+    expect(r.chunks[0]!.lexRank).toBe(1);
+  });
+
+  it("hybrid finds an exact code that vector search alone ranks poorly", async () => {
+    // 150 near-identical SKU rows split across several table chunks: embeddings can't tell them apart.
+    const r = await search(alice, "How many units of SKU-0137?");
+    const hit = r.chunks.find((c) => !c.stitched && c.content.includes("| SKU-0137 |"))!;
+    expect(hit).toBeDefined();
+    expect(hit.lexRank).toBe(1);
+    expect(r.chunks[0]!.id).toBe(hit.id);
+    expect(hit.vecRank === null || hit.vecRank > 1).toBe(true);
+  });
+
+  it("stitches neighbouring parts of a split table, each with the same header", async () => {
+    const r = await search(alice, "How many units of SKU-0137?");
+    const hit = r.chunks.find((c) => c.content.includes("| SKU-0137 |"))!;
+    const stitched = r.chunks.filter((c) => c.stitched);
+    expect(stitched.length).toBeGreaterThan(0);
+    for (const s of stitched) {
+      expect(s.versionId).toBe(hit.versionId);
+      expect(tableHeader(s.content)).toBe(tableHeader(hit.content));
+    }
+  });
+
+  it("scopes to the requested documents", async () => {
+    const r = await search(alice, "What was Europe revenue in Q2?", { documentIds: [docs[`${alice.email}:handbook.md`]!] });
+    expect(r.chunks.every((c) => c.docName === "handbook.md")).toBe(true);
+  });
+
+  it("never returns another user's chunks, even for the identical question", async () => {
+    expect((await search(bob, "How many days of annual leave do I get per year?")).chunks).toEqual([]);
+    await add(bob, "bob-notes.md", "# Bob\n\nBob's team gets 30 days of annual leave per year.");
+    await drain();
+    const r = await search(bob, "How many days of annual leave do I get per year?");
+    expect(r.chunks.length).toBeGreaterThan(0);
+    expect(r.chunks.every((c) => c.docName === "bob-notes.md")).toBe(true);
+    // Passing Alice's document ids as scope yields nothing for Bob.
+    const scoped = await search(bob, "annual leave", { documentIds: [docs[`${alice.email}:handbook.md`]!] });
+    expect(scoped.chunks).toEqual([]);
+  });
+
+  it("ignores retired and not-ready versions", async () => {
+    const id = docs[`${alice.email}:handbook.md`]!;
+    const v = await owner.selectFrom("document_versions").select("id").where("document_id", "=", id).executeTakeFirstOrThrow();
+    await owner.updateTable("document_versions").set({ status: "processing" }).where("id", "=", v.id).execute();
+    expect((await search(alice, "When does dental coverage begin?")).chunks.some((c) => c.docName === "handbook.md")).toBe(false);
+    await owner.updateTable("document_versions").set({ status: "ready", retired_at: new Date() }).where("id", "=", v.id).execute();
+    expect((await search(alice, "When does dental coverage begin?")).chunks.some((c) => c.docName === "handbook.md")).toBe(false);
+    await owner.updateTable("document_versions").set({ retired_at: null }).where("id", "=", v.id).execute();
+  });
+});
+
+describe("query sanitising", () => {
+  it("builds the OR query from words only, so tsquery syntax can't be injected", () => {
+    expect(orQueryText("a & !b | c:* <-> (d)")).toBe("a | b | c | d");
+    expect(orQueryText("'; drop table chunks; --")).toBe("drop | table | chunks");
+    expect(orQueryText("")).toBe("");
+  });
+
+  it("extracts figures and codes for exact matching", () => {
+    expect(exactTokens("Is clause 4.2(b) about $1,250,000 or SKU-0042, in 2025?")).toEqual(["4.2(b)", "$1,250,000", "SKU-0042", "2025"]);
+    expect(exactTokens("no numbers here")).toEqual([]);
+  });
+});

@@ -49,6 +49,17 @@ const Env = z.object({
   PARSE_MAX_HEAP_MB: z.coerce.number().int().positive().default(1024),
   CHUNK_TARGET_TOKENS: z.coerce.number().int().positive().default(350),
   CHUNK_OVERLAP_TOKENS: z.coerce.number().int().nonnegative().default(50),
+  // Embedding model files. Baked into the image; downloads are off unless explicitly allowed (dev/tests).
+  EMBED_MODEL_DIR: z.string().default("./.models"),
+  EMBED_ALLOW_REMOTE: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  // Retrieval: candidates per arm, fused results kept, RRF constant, and the relevance gate.
+  RETRIEVAL_CANDIDATES: z.coerce.number().int().positive().default(40),
+  RETRIEVAL_TOP_K: z.coerce.number().int().positive().default(8),
+  RRF_K: z.coerce.number().int().positive().default(60),
+  RETRIEVAL_MIN_COSINE: z.coerce.number().min(0).max(1).default(0.6),
 });
 
 export type Config = z.infer<typeof Env>;
