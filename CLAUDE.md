@@ -21,7 +21,8 @@ eval/           evaluation documents, questions, runner
 | api tests (local, needs the compose `db` up) | `pnpm test` |
 | typecheck all | `pnpm typecheck` |
 | migrations (local) | `pnpm migrate` |
-| eval | `pnpm eval` (needs `ANTHROPIC_API_KEY` and a running stack) |
+| eval | `pnpm eval` (needs the compose `db`; without `ANTHROPIC_API_KEY` it runs retrieval-only) |
+| demo documents | `pnpm demo:docs` (writes the eval documents to `demo-docs/` for `DEMO.md`) |
 
 pnpm is pinned via `packageManager`. If `pnpm` isn't installed, use `corepack pnpm`.
 

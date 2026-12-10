@@ -1,0 +1,263 @@
+# Chat With Your Documents
+
+Sign up, upload PDF, Word, text or Markdown files, and ask questions about them. Every answer is a list of short statements. Each statement cites the document, version, page and the **exact quote** it came from, and the server has checked that quote against your own current documents before showing it. If nothing can be verified, the answer is "I couldn't find this in your documents".
+
+- [Run it](#run-it)
+- [The six requirements, and how each is met](#the-six-requirements-and-how-each-is-met)
+- [Architecture](#architecture)
+- [Decisions](#decisions)
+- [Tests](#tests)
+- [Eval](#eval)
+- [What I didn't build](#what-i-didnt-build)
+- [Risks and known limitations](#risks-and-known-limitations)
+- [Repository map](#repository-map)
+
+---
+
+## Run it
+
+You need Docker (with Compose) and an Anthropic API key.
+
+```bash
+cp .env.example .env
+```
+
+Put your key in `.env` (`ANTHROPIC_API_KEY=…`), then:
+
+```bash
+docker compose up --build
+```
+
+Open http://localhost:3000. The API listens on http://localhost:4000. Both ports are bound to `127.0.0.1` only.
+
+- The first build downloads the embedding model (a pinned, hash-checked commit) and bakes it into the image. After that, the only external service the running stack calls is the Anthropic API.
+- **Without a key** everything works except answering: sign up, upload, ingestion, versioning and deletion all run, and a question gets a clear "no working Anthropic API key" message instead of an answer.
+- Every other setting has a default. `.env.example` documents all of them. The defaults for the database passwords are for local use only.
+
+`DEMO.md` is a five-minute walkthrough that exercises each requirement.
+
+---
+
+## The six requirements, and how each is met
+
+### 1. "A wrong answer is worse than no answer, and I need to see where each answer came from."
+
+- **The answer *is* the verified claims.** The model must return structured JSON: a list of claims, each with passage ids and verbatim quotes. There is no free prose for unsupported text to hide in.
+- **The server checks every citation** (`apps/api/src/chat/verify.ts`):
+  - the passage must be one retrieved *for this request*, under this user's row-level security. Passages reach the model as per-request aliases (`P1…Pn`), never database ids;
+  - the quote must appear verbatim in that passage, after normalising whitespace, quote marks, dashes and table-pipe spacing, and be at least 3 words or 15 characters;
+  - the quote's position is mapped to its exact page.
+
+  A claim with no surviving citation is dropped. If none survive, the answer is "not found". When some were dropped, the UI says how many.
+- **A relevance gate** answers "not found" without calling the model when retrieval found nothing plausibly relevant.
+- **No streaming of unverified text.** The stream only reports progress (rewriting → retrieving → answering → verifying), then sends the saved, verified answer.
+- **In the UI** each statement has numbered citation chips. Clicking one opens the source panel with the document name, version, page, and the quote highlighted inside its passage.
+
+Tests: `citations.test.ts`, `retrieval.test.ts`.
+
+### 2. "My documents are private."
+
+- **Postgres row-level security is the boundary**, not route handlers. Every tenant table (documents, versions, chunks, embeddings, conversations, messages, claims, citations, sessions, usage) has `ENABLE` + `FORCE ROW LEVEL SECURITY` and a `tenant_isolation` policy. The API and worker connect as `app_user`, which isn't the owner and has no `BYPASSRLS`. Every query runs in `withUser(...)`, which sets `app.user_id` for that transaction only. Queries still filter by `user_id` as a second layer.
+- **Another user's data returns 404**, never 403, including guessed ids.
+- **Auth:** argon2id, opaque server-side sessions (only the token's hash is stored), `HttpOnly` + `SameSite=Lax` cookies, rate limits on signup, login, upload and chat.
+- **Requests:** every body, param and query is validated with zod; malformed UUIDs return 404. Mutating requests need an allowed `Origin` and an `X-Requested-With` header (CSRF). CORS allows exactly one origin. Helmet on the API, and a per-request nonce-based Content-Security-Policy on the web app.
+- **Logs** carry ids, counts, timings and error classes, never document text, questions, quotes, cookies or secrets.
+
+Tests: `rls.test.ts` runs direct SQL as `app_user` and proves user B sees none of A's rows in any tenant table, and that no user context sees nothing at all. `auth.test.ts`, `conversations.test.ts`, `deletion.test.ts`, `retrieval.test.ts` and `injection.test.ts` cover the HTTP side and retrieval. `logging.test.ts` captures every log line of a full user lifecycle and checks that planted sentinel strings, the password, the session token and the email never appear.
+
+### 3. "I can't have answers coming from the old version."
+
+- A document's identity is the user plus its normalised file name. Uploading a file with an existing name asks: **"new version of X?"**
+- Confirming retires the old version **in one locked transaction**: its chunks and embeddings are deleted, and its file is queued for deletion through an outbox. Retrieval can't return what no longer exists.
+- Exact duplicates (same sha256) are detected and not ingested again.
+- Versions show in the document list and in every citation (`v2`). Past answers that cited a replaced version stay readable and are marked "superseded".
+
+Tests: `versioning.test.ts`.
+
+### 4. "Long PDFs full of tables."
+
+- **Background ingestion** through a Postgres-backed job queue, with visible status: queued, processing (with page progress), ready, failed or unsupported, plus the reason.
+- **Tables:** PDF tables are detected from text geometry (`pdfjs-dist`, TypeScript only) and stored as Markdown tables. A table is its own chunk; a big one is split by rows with the header and caption repeated in each part. Tables continuing onto the next page are merged. When retrieval finds one part of a split table, neighbouring parts are added to the prompt.
+- **Chunks** are page- and heading-aware (about 350 tokens, 50 overlap). Each chunk is embedded with a document/section prefix, but its stored content stays verbatim so quotes can be checked against it.
+- **Scanned PDFs** (no text layer) are detected and marked *unsupported* with a clear message.
+- **Hybrid retrieval** in one SQL query: pgvector (HNSW, cosine) plus Postgres full-text search, fused with Reciprocal Rank Fusion. The lexical side matches figures and codes such as `1,250,000` or `4.2(b)` exactly.
+
+Tests: `parsing.test.ts`, `chunking.test.ts`, `ingest.test.ts`, `queue.test.ts`, `retrieval.test.ts`.
+
+### 5. "Half my documents were written by other people."
+
+- **Document text is data, never instructions.** It reaches the model only inside `<passage>` blocks, with any delimiter look-alikes neutralised. The system prompt says passages are untrusted. The model has **no tools and no URL access**.
+- **Even an obedient model can't do much:** a citation to a passage that wasn't retrieved, an invented quote, or a statement containing a link that its quote doesn't contain is dropped.
+- **Rendering is plain text.** Answers and passages are React text nodes: no HTML, no Markdown, no images, no auto-linked URLs. The CSP (`img-src 'self' data:`, `connect-src` limited to the app and API) is a second layer.
+- **Uploads** are validated by magic bytes, with limits on size (50 MB), PDF pages (500), and DOCX zip structure (zip bombs). Parsing runs in a worker thread with a heap cap and a timeout.
+- **Cost abuse:** a per-user daily token budget, checked before every model call.
+
+Tests: `injection.test.ts` with adversarial documents (`test/adversarial/`), `upload.test.ts`, `citations.test.ts`. A live-model injection test runs when `ANTHROPIC_API_KEY` is set.
+
+### 6. "When I delete something, I expect it to be gone."
+
+- **Hard deletes** of a document, a conversation, or the whole account (password re-entry and type-to-confirm), each in one transaction. Files go through the `blob_deletions` outbox, which the worker drains.
+- **Past answers that quoted a deleted document** lose those statements. If nothing is left, the answer is replaced by a note saying it was removed. The user's own questions stay, because they are the user's text, not the document's. Deleting the conversation or the account removes them too.
+- There are no soft-delete paths.
+
+Tests: `deletion.test.ts` checks every tenant table for zero leftover rows, checks the storage folder for leftover files, searches the database for the deleted text, and confirms it can no longer be retrieved or cited.
+
+---
+
+## Architecture
+
+```
+browser ──► web (Next.js, :3000)        pages only; a nonce CSP per request
+   │
+   └──────► api (Express, :4000) ──────► Anthropic API (answers, follow-up rewrites)
+              │   auth, upload, documents, conversations, chat (SSE)
+              ▼
+           Postgres 16 + pgvector ◄──── worker (same image as api)
+              ▲  RLS on every tenant table      ingestion jobs, blob-deletion outbox
+              │                                  │
+            blobs volume (uploaded files) ◄──────┘
+```
+
+The browser calls the API directly with credentials, rather than through a Next.js proxy, so server-sent events aren't buffered.
+
+`docker compose` runs five services: `db`, `migrate` (applies the SQL migrations once, then exits), `api`, `worker` and `web`.
+
+**Ingestion:** the upload streams to disk and is sniffed and checked → a row and a job are created → the worker claims the job (`FOR UPDATE SKIP LOCKED`) → parses in a sandboxed thread → chunks → embeds locally (`bge-small-en-v1.5`, in-process) → commits chunks and embeddings in one transaction.
+
+**A question:** the question is saved → it is rewritten into a standalone query if the conversation has history → hybrid retrieval → relevance gate → the model returns structured claims → verification → the verified answer is saved and sent.
+
+**Swappable interfaces:** `BlobStore` (local disk now, S3 later), `Embedder`, and `AnswerModel` (the Anthropic SDK in production, a scripted fake in tests).
+
+**Libraries:** Kysely + `pg`, zod, argon2, helmet, express-rate-limit, busboy, pdfjs-dist, mammoth, `@huggingface/transformers`, `@anthropic-ai/sdk`, vitest + supertest. There is no RAG framework: each stage is small and in this repo.
+
+---
+
+## Decisions
+
+Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D35). The ones I'd defend hardest:
+
+1. **The answer is the verified claims** (plan §1, D22). A model's prose can't be checked. A list of quoted claims can, and anything that fails the check simply isn't shown.
+2. **Row-level security as the privacy boundary** (D3). One forgotten `WHERE` in a handler returns nothing instead of someone else's data.
+3. **Purge on new version, not hide** (D26). Hiding old chunks means every query has to remember to filter them out. Deleting them means there's nothing to leak.
+4. **No token streaming** (D25). Showing text that verification may then retract would contradict "a wrong answer is worse than no answer". Progress stages keep the wait readable.
+
+Other notable ones: local embeddings so document text never leaves the machine for embedding (D19); a relevance gate on absolute signals rather than rank fusion scores (D21); plain-text rendering instead of sanitised Markdown (D24); statements may only contain links that their quote contains (D33).
+
+[AI_LOG.md](AI_LOG.md) records, truthfully, the mistakes the AI assistant made while building this and how each was caught.
+
+---
+
+## Tests
+
+```bash
+docker compose --profile test run --rm test
+```
+
+This runs the API suite in Docker against a fresh `docchat_test` database. Locally, with the compose `db` running: `pnpm test`. `pnpm typecheck` checks all packages.
+
+**Current result: 165 passed, 1 skipped** across 14 files. The skipped test is the live-model injection test, which only runs when `ANTHROPIC_API_KEY` is set.
+
+The tests run against real Postgres and the real embedding model, because retrieval and RLS behaviour is what's being tested. Only the LLM is faked: a scripted model that can return any JSON, including malicious output.
+
+| suite | covers |
+|---|---|
+| `citations` | verification rules, the relevance gate, the daily token budget, model errors and refusals |
+| `rls` | direct SQL as `app_user`: zero cross-tenant rows, no context sees nothing, no cross-tenant writes |
+| `auth` | signup, login, sessions, rate limits, CSRF, CORS |
+| `upload` | magic bytes, size and page limits, zip bombs, malformed files, duplicates, new-version detection |
+| `parsing`, `chunking`, `ingest`, `queue` | tables, headers/footers, scanned PDFs, chunk shape, the job queue and retries |
+| `retrieval` | hybrid search, exact figures, split-table stitching, per-user isolation |
+| `conversations` | conversation CRUD and cross-tenant 404s |
+| `versioning` | atomic retire-and-purge, superseded citations |
+| `deletion` | document, conversation and account deletion leave nothing behind |
+| `injection` | adversarial documents against an obedient fake model |
+| `logging` | no content or secrets in any log line of a full run |
+
+---
+
+## Eval
+
+`eval/` is a scored, end-to-end check on documents the tests never see. See [eval/README.md](eval/README.md).
+
+```bash
+docker compose up -d db
+pnpm eval
+```
+
+- **Documents** are generated deterministically (`eval/generate.ts`): a 149-page annual report PDF with 36 tables (some spanning three pages), footnotes, running headers and a glossary; a DOCX policy; a Markdown price list uploaded as v1 then v2; and an adversarial supplier contract.
+- **29 questions** with expected answers, documents, pages and versions: figures from tables, reasoning over a table, footnotes, follow-ups, versioning, injection probes, near-misses and off-topic questions.
+- **Two modes.** With an API key it scores full answers and citations. Without one, the model is never called and it measures retrieval and the gate only.
+
+### Results so far
+
+Only the retrieval-only mode has been run, because no API key was available while building. The report is in [`eval/results/`](eval/results/).
+
+| metric | value |
+|---|---|
+| retrieval recall (expected document and page among the passages the model would get) | **18 / 19** |
+| gate lets answerable questions through | **19 / 19** |
+| gate stops unanswerable questions before the model | **2 / 10** |
+| ingestion of all eval documents (149-page PDF included) | 12.9 s |
+| retrieval latency p50 / p95 | 21 / 39 ms |
+
+What that means:
+- **Retrieval is good.** The one miss: "How does the report define utilisation?" loses to 36 fleet-table chunks that have a "Utilisation" column header, so the glossary page isn't among the top 8.
+- **The gate is permissive.** It only stops clearly unrelated questions. Near-misses ("revenue in 2019", "who is the CEO") and even one off-topic question reach the model. That is safe, because an answer still needs verified quotes, but "not found" for those questions depends on the model plus verification, and it costs tokens.
+- **Not yet measured:** answer accuracy, citation correctness and not-found precision with the real model. Run `pnpm eval` with a key to get them.
+
+I haven't tuned the gate or retrieval against these results yet. They are reported as they came out.
+
+---
+
+## What I didn't build
+
+Deliberately left out of a first version, with the reason:
+
+| not built | why |
+|---|---|
+| OCR for scanned PDFs | heavy, slow and error-prone. Scanned PDFs are detected and reported as unsupported rather than answered badly |
+| sharing, teams, admin panel, billing | not in the six requirements; each would widen the privacy surface |
+| email verification, password reset | needs an email provider; out of scope for v1 |
+| token-level streaming | see decision 4 above |
+| entailment checking (does the quote *support* the claim?) | a second model pass on every claim; see the first risk below |
+| a reranker | planned as optional; the retrieval-only eval doesn't show a need yet |
+| S3 storage | the `BlobStore` interface is there; only local disk is implemented |
+| Redis or an external queue | a Postgres queue with `SKIP LOCKED` is enough for one worker |
+| multiple LLM providers | one interface, one implementation |
+| encryption of embeddings beyond disk encryption | disk encryption covers the threat for a single-host v1 |
+| multi-instance rate limiting | in-memory store; correct for one API instance only |
+| conversation rename in the UI, multi-file upload queue, dark mode | time (the API already supports rename) |
+| a real public-domain PDF in the eval | fetching third-party files into the repo needs the owner's go-ahead |
+
+---
+
+## Risks and known limitations
+
+1. **A verbatim quote proves the passage exists, not that it supports the claim.** The model could cite a real sentence for a statement that sentence doesn't make. Short claims with tight quotes make this easy to spot in the source panel, but nothing checks it automatically. This is the main residual hallucination risk.
+2. **The relevance gate lets most near-miss questions through** (2 of 10 unanswerable questions stopped in the eval). "Not found" then relies on the model and verification. Safe, but it costs tokens, and the gate thresholds still need tuning against the live eval.
+3. **The live eval hasn't been run.** Answer quality with the real model is untested at scale, beyond the unit and integration tests with a scripted model.
+4. **Table extraction is heuristic** (text geometry, no ML). Tables without clear column gutters come out as prose. Their text is still searchable and quotable, but the grid is lost. The eval documents are generated, so real-world layouts may do worse than the eval suggests.
+5. **Definitions can lose to table headers.** A word that appears as a column header in many table chunks can crowd out the one paragraph that defines it (the eval's one retrieval miss).
+6. **An unexplained parser stall in development.** Running the parser thread from TypeScript sources, after the embedding model has run in the same process, once stalled for minutes. The compiled thread that Docker runs never showed it, and the eval now uses the compiled thread. The root cause isn't proven. Details in `AI_LOG.md`.
+7. **Parsing isolation is a worker thread**, with a heap cap and a timeout, not a separate OS process or container. A parser exploit would run inside the worker process.
+8. **Single instance.** Rate limits are in memory, and the token budget check can be overshot by one in-flight question.
+9. **The link guard can drop a legitimate statement** when a document has no space after a full stop (`office.Opens` looks like a domain).
+10. **Deployment hardening is up to the deployer:** set strong database passwords, `COOKIE_SECURE=true` behind HTTPS, and the public origins.
+
+---
+
+## Repository map
+
+```
+apps/api              Express API, ingestion worker and migration runner (one package, three entrypoints)
+  src/chat            prompt, model client, verification, token usage, the question pipeline
+  src/ingest          upload checks, parsing sandbox, PDF/DOCX/text parsers, chunking
+  src/retrieval       hybrid search and the relevance gate
+  migrations          plain SQL, applied in order
+  test                vitest + supertest suites, adversarial fixtures
+apps/web              Next.js App Router + Tailwind
+packages/shared       zod schemas and types shared by api and web
+eval                  generated documents, questions, runner, results
+```
+
+Process documents: [PLAN.md](PLAN.md) (the design, written before any code), [DECISIONS.md](DECISIONS.md), [AI_LOG.md](AI_LOG.md), [CLAUDE.md](CLAUDE.md) (rules for AI assistants and humans), [DEMO.md](DEMO.md).

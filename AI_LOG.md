@@ -88,3 +88,9 @@ A truthful record of places where the AI assistant (Claude Code) was wrong, was 
 - **What I know:** it only happens when the parser thread runs from TypeScript sources through the tsx loader shim, in a process where the ONNX embedder has already run. The timeout firing minutes late suggests the main event loop itself was held up, not just the thread. The built parser thread (what Docker and production run) never showed it, and the same DOCX ingested in 3 s on the Docker stack. **I have not proven the root cause.**
 - **My mistake:** I wrote the eval runner to run ingestion from sources without first checking that the source-mode sandbox behaves like the built one under the embedder. I also launched a 24-minute run with no progress output, so the failure only showed at the end.
 - **Fix:** the sandbox accepts a compiled `parse-thread.js` (`PARSE_THREAD_JS`, set via config). The eval builds and uses it, so it exercises the same thread as production. That thread also no longer inherits tsx's loader flags. The vitest suite still runs the source-mode thread and has not hit the stall.
+
+## 2026-12-10: Milestone (k), the docs said eval results were committed, but they were gitignored
+
+- **What I did wrong:** in milestone (j) I wrote in `DECISIONS.md` (D35) and `eval/README.md` that eval results are committed as they come out, failures included. But `eval/results/` had been in `.gitignore` since the scaffold, so the first report was never committed, and I told the user "the report is in eval/results/" without checking that it was tracked.
+- **How it was caught:** while writing the README in (k), `git check-ignore` showed the report was ignored, contradicting D35.
+- **Fix:** `eval/results/` is no longer ignored and the retrieval-only report is committed. The ignore entry now covers `demo-docs/`, the generated files for `DEMO.md`.

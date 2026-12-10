@@ -1,6 +1,6 @@
 # PLAN: Chat With Your Documents (ViralLens take-home)
 
-Status: **draft, awaiting approval.** No application code is written until this is approved.
+Status: **approved and built** (milestones a–k). This is the plan as written before any code. Where the build differs from it (for example plain-text answers instead of sanitised markdown, D24, or `questions.json` instead of `questions.yaml`, D35), `DECISIONS.md` says what changed and why. `README.md` describes the system as built.
 
 The brief asks for "the first version you would actually ship". It gives six user quotes as the real spec, and reviewers will try it with documents I have never seen. This plan is scoped to fit 48 hours. Each user quote maps to a concrete mechanism and a test that proves it (§8).
 
