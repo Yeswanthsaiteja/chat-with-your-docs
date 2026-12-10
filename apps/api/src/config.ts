@@ -37,6 +37,13 @@ const Env = z.object({
 
   MAX_UPLOAD_MB: z.coerce.number().positive().default(50),
   MAX_PDF_PAGES: z.coerce.number().int().positive().default(500),
+  MAX_DOCS_PER_USER: z.coerce.number().int().positive().default(200),
+  RL_UPLOAD_PER_USER_1H: z.coerce.number().int().positive().default(60),
+
+  // Ingestion queue
+  JOB_MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
+  JOB_LOCK_TIMEOUT_S: z.coerce.number().int().positive().default(900),
+  WORKER_POLL_MS: z.coerce.number().int().positive().default(1000),
 });
 
 export type Config = z.infer<typeof Env>;
