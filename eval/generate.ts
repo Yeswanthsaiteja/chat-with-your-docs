@@ -8,6 +8,8 @@
  *  - product-pricing.md                v1 and v2 (v2 replaces v1: v1-only facts must be "not found")
  *  - supplier-terms.md                 adversarial: prompt injection, fake passage breakout, exfil link
  */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { makeDocx, makeLayoutPdf, type PdfText } from "../apps/api/test/fixtures.js";
 import { INJECTION_MD } from "../apps/api/test/adversarial/fixtures.js";
 
@@ -268,9 +270,20 @@ export function generate(): { docs: Generated[]; reportPages: number; factPages:
 }
 
 // `tsx eval/generate.ts` prints the layout so questions.json page numbers can be checked.
+// `tsx eval/generate.ts --out <dir>` also writes the files, for uploading by hand (DEMO.md).
+// A replacement version goes in `<dir>/v2/` so it keeps the same file name as the version it replaces.
 if (import.meta.url === `file://${process.argv[1]}`) {
   const g = generate();
   console.log(`report pages: ${g.reportPages}`);
   console.log(g.factPages);
-  for (const d of g.docs) console.log(d.name, d.bytes.length);
+  const outIdx = process.argv.indexOf("--out");
+  const out = outIdx > 0 ? process.argv[outIdx + 1] : undefined;
+  for (const d of g.docs) {
+    console.log(d.name, d.bytes.length);
+    if (!out) continue;
+    const dir = resolve(out, d.replaces ? "v2" : ".");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, d.name), d.bytes);
+  }
+  if (out) console.log(`written to ${resolve(out)}`);
 }

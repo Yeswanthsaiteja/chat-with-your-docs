@@ -9,7 +9,7 @@ coverage/
 !.env.example
 data/
 blobs/
-eval/results/
+demo-docs/
 .DS_Store
 *.log
 next-env.d.ts
