@@ -1,27 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 import { apiFetch } from "@/lib/api";
 
+/** Entry point: signed-in users go to the app, everyone else to sign-in. */
 export default function Home() {
-  const [status, setStatus] = useState<"checking" | "ok" | "down">("checking");
-
+  const router = useRouter();
   useEffect(() => {
-    apiFetch("/health")
-      .then((r) => setStatus(r.ok ? "ok" : "down"))
-      .catch(() => setStatus("down"));
-  }, []);
-
-  return (
-    <main className="mx-auto max-w-xl px-4 py-24">
-      <h1 className="text-2xl font-semibold">DocChat</h1>
-      <p className="mt-2 text-zinc-600">Chat with your own documents. Every answer cites its source.</p>
-      <p className="mt-8 text-sm">
-        API:{" "}
-        <span className={status === "ok" ? "text-emerald-700" : status === "down" ? "text-red-700" : "text-zinc-500"}>
-          {status}
-        </span>
-      </p>
-    </main>
-  );
+    apiFetch("/auth/me")
+      .then((r) => router.replace(r.ok ? "/app" : "/login"))
+      .catch(() => router.replace("/login"));
+  }, [router]);
+  return <main className="p-8 text-sm text-zinc-500">Loading…</main>;
 }

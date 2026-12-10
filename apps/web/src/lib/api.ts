@@ -10,3 +10,18 @@ export function apiFetch(path: string, init: RequestInit = {}): Promise<Response
   headers.set("X-Requested-With", "fetch");
   return fetch(`${API_URL}${path}`, { ...init, headers, credentials: "include" });
 }
+
+/** Reads the API's `{ error: { message } }` body, falling back to a generic message. */
+export async function errorMessage(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { error?: { message?: string } };
+    if (body.error?.message) return body.error.message;
+  } catch {
+    /* not JSON */
+  }
+  return res.status === 429 ? "Too many attempts. Please wait and try again." : "Something went wrong. Please try again.";
+}
+
+export function postJson(path: string, body: unknown): Promise<Response> {
+  return apiFetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
