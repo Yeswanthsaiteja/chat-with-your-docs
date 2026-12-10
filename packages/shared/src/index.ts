@@ -107,3 +107,89 @@ export type PreflightResponse =
 export type UploadResponse =
   | { status: "created"; document: DocumentDto }
   | { status: "duplicate"; document: DocumentDto };
+
+// ------------------------------------------------------------------ chat
+
+export const CreateConversationRequest = z
+  .object({
+    title: z.string().trim().min(1).max(200).optional(),
+    /** Restrict answers to these documents. Omitted or null = all of the user's documents. */
+    documentIds: z.array(z.uuid()).min(1).max(100).nullable().optional(),
+  })
+  .strict();
+export type CreateConversationRequest = z.infer<typeof CreateConversationRequest>;
+
+export const UpdateConversationRequest = CreateConversationRequest;
+export type UpdateConversationRequest = z.infer<typeof UpdateConversationRequest>;
+
+export const AskRequest = z
+  .object({
+    question: z.string().trim().min(1, "Ask a question").max(2000),
+  })
+  .strict();
+export type AskRequest = z.infer<typeof AskRequest>;
+
+export interface ConversationDto {
+  id: string;
+  title: string;
+  documentIds: string[] | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CitationDto {
+  id: string;
+  documentId: string;
+  docName: string;
+  versionNo: number;
+  page: number | null;
+  section: string | null;
+  quote: string;
+}
+
+export interface ClaimDto {
+  id: string;
+  text: string;
+  citations: CitationDto[];
+}
+
+export const MESSAGE_STATUSES = ["answered", "not_found", "redacted", "error"] as const;
+export type MessageStatus = (typeof MESSAGE_STATUSES)[number];
+
+export interface MessageDto {
+  id: string;
+  role: "user" | "assistant";
+  /** The user's question; for assistant messages, a fixed status text (claims carry the answer). */
+  content: string;
+  status: MessageStatus;
+  claims: ClaimDto[];
+  /** How many claims the model made that could not be verified and were removed. */
+  droppedClaims: number;
+  /** Machine-readable reason when status is "error". */
+  errorCode: string | null;
+  createdAt: string;
+}
+
+export interface ConversationDetailDto {
+  conversation: ConversationDto;
+  messages: MessageDto[];
+}
+
+/** The full passage behind a citation, for the side panel. `passage` is null if the chunk no longer exists. */
+export interface CitationDetailDto {
+  citation: CitationDto;
+  passage: string | null;
+}
+
+/** Server-sent events on POST /conversations/:id/messages. */
+export const CHAT_STAGES = ["rewriting", "retrieving", "answering", "verifying"] as const;
+export type ChatStage = (typeof CHAT_STAGES)[number];
+export type ChatEvent =
+  | { type: "stage"; stage: ChatStage }
+  | { type: "message"; userMessage: MessageDto; assistantMessage: MessageDto }
+  | { type: "error"; code: string; message: string };
+
+export const ANSWER_ERROR_TEXT = "Something went wrong while answering. Please try again.";
+export const REFUSED_TEXT = "The model declined to answer this question.";
+export const NOT_CONFIGURED_TEXT = "Answering is unavailable: the server has no working Anthropic API key configured.";
+export const REDACTED_TEXT = "This answer was removed because its source document was deleted.";
