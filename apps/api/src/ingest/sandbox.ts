@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { UnprocessableDocument, type ParseKind, type ParsedDocument } from "./types.js";
 
@@ -7,6 +7,8 @@ export interface SandboxOptions {
   maxPages: number;
   timeoutMs: number;
   maxHeapMb: number;
+  /** Absolute path of a compiled parse-thread.js to use when running from TypeScript sources. */
+  threadJs?: string;
   onProgress?: (done: number, total: number) => void;
 }
 
@@ -16,9 +18,13 @@ export interface SandboxOptions {
  * tsx's loader first: `execArgv: ["--import", "tsx"]` does not apply the
  * loader to a worker's entry file on Node 22.
  */
-function threadEntry(): { entry: string | URL; eval: boolean } {
+function threadEntry(threadJs?: string): { entry: string | URL; eval: boolean } {
   const built = new URL("./parse-thread.js", import.meta.url);
   if (existsSync(fileURLToPath(built))) return { entry: built, eval: false };
+  // Running from TypeScript sources but with a compiled thread available (the eval runner builds one).
+  // Preferred: a tsx-loaded parse thread can stall after the ONNX embedder has run in the main thread
+  // (AI_LOG, milestone j), and the compiled thread is what production runs anyway.
+  if (threadJs && existsSync(threadJs)) return { entry: pathToFileURL(threadJs), eval: false };
   const source = new URL("../parse-thread.ts", import.meta.url).href;
   const tsxApi = import.meta.resolve("tsx/esm/api");
   const shim = `import(${JSON.stringify(tsxApi)}).then((m) => { m.register(); return import(${JSON.stringify(source)}); });`;
@@ -39,7 +45,7 @@ export class SandboxError extends Error {
  * the same limit); anything else is a transient SandboxError.
  */
 export function parseInSandbox(kind: ParseKind, data: Buffer, opts: SandboxOptions): Promise<ParsedDocument> {
-  const thread = threadEntry();
+  const thread = threadEntry(opts.threadJs);
   // Copy into a standalone buffer we can transfer (zero-copy) to the thread.
   const copy = new Uint8Array(data.byteLength);
   copy.set(data);
@@ -48,6 +54,8 @@ export function parseInSandbox(kind: ParseKind, data: Buffer, opts: SandboxOptio
     let settled = false;
     const worker = new Worker(thread.entry, {
       eval: thread.eval,
+      // A compiled entry needs no TypeScript loader: don't inherit tsx's flags into the sandbox.
+      ...(thread.eval ? {} : { execArgv: [] }),
       workerData: { kind, data: copy, maxPages: opts.maxPages },
       transferList: [copy.buffer],
       resourceLimits: { maxOldGenerationSizeMb: opts.maxHeapMb, maxYoungGenerationSizeMb: 64 },

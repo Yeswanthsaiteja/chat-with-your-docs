@@ -53,6 +53,7 @@ export function createIngestProcessor({ embedder }: ProcessorOptions): IngestPro
         maxPages: config.MAX_PDF_PAGES,
         timeoutMs: config.PARSE_TIMEOUT_S * 1000,
         maxHeapMb: config.PARSE_MAX_HEAP_MB,
+        threadJs: config.PARSE_THREAD_JS,
         onProgress: (done, total) => {
           // Fire-and-forget; also serves as the job heartbeat.
           if (done - last >= 10 || done === total) {

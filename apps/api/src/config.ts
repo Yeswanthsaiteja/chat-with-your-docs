@@ -48,6 +48,8 @@ const Env = z.object({
   // Parsing runs in a worker thread with these limits; exceeding them fails the document, not the worker.
   PARSE_TIMEOUT_S: z.coerce.number().int().positive().default(300),
   PARSE_MAX_HEAP_MB: z.coerce.number().int().positive().default(1024),
+  /** Dev/eval only: a compiled parse-thread.js to use when running from TypeScript sources (built images find theirs). */
+  PARSE_THREAD_JS: z.string().optional(),
   CHUNK_TARGET_TOKENS: z.coerce.number().int().positive().default(350),
   CHUNK_OVERLAP_TOKENS: z.coerce.number().int().nonnegative().default(50),
   // Embedding model files. Baked into the image; downloads are off unless explicitly allowed (dev/tests).
