@@ -1,0 +1,47 @@
+import { z } from "zod";
+
+/**
+ * All configuration comes from the environment. Only ANTHROPIC_API_KEY is
+ * required for a full run; everything else has a local-dev default that
+ * matches docker-compose.yml. Secrets are never logged.
+ */
+const Env = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
+
+  // Runtime connection: app_user (subject to RLS).
+  DATABASE_URL: z.string().default("postgres://app_user:app_user_dev_password@localhost:5432/docchat"),
+  // Migration connection: database owner. Used only by migrate.ts and tests.
+  MIGRATION_DATABASE_URL: z.string().default("postgres://postgres:postgres_dev_password@localhost:5432/docchat"),
+  // Password migrate.ts assigns to app_user (created if missing).
+  APP_DB_PASSWORD: z.string().min(8).default("app_user_dev_password"),
+
+  PORT: z.coerce.number().int().default(4000),
+  WEB_ORIGIN: z.string().url().default("http://localhost:3000"),
+  COOKIE_SECURE: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+
+  BLOB_DIR: z.string().default("./data/blobs"),
+
+  ANTHROPIC_API_KEY: z.string().optional(),
+  CLAUDE_MODEL: z.string().default("claude-sonnet-5-5"),
+
+  MAX_UPLOAD_MB: z.coerce.number().positive().default(50),
+  MAX_PDF_PAGES: z.coerce.number().int().positive().default(500),
+});
+
+export type Config = z.infer<typeof Env>;
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const parsed = Env.safeParse(env);
+  if (!parsed.success) {
+    // Report which variables are wrong without echoing their values.
+    const fields = parsed.error.issues.map((i) => i.path.join(".")).join(", ");
+    throw new Error(`Invalid environment configuration: ${fields}`);
+  }
+  return parsed.data;
+}
+
+export const config = loadConfig();

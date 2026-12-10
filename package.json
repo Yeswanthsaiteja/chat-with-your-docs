@@ -1,0 +1,20 @@
+{
+  "name": "chat-with-your-docs",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @app/api test",
+    "dev:api": "pnpm --filter @app/api dev",
+    "dev:worker": "pnpm --filter @app/api dev:worker",
+    "dev:web": "pnpm --filter @app/web dev",
+    "migrate": "pnpm --filter @app/api migrate"
+  },
+  "devDependencies": {
+    "typescript": "~5"
+  }
+}

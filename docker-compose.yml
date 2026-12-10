@@ -1,0 +1,100 @@
+# One command: `docker compose up --build`
+# Only ANTHROPIC_API_KEY needs to be set (in .env). Every other value below has a
+# local-development default; these defaults are NOT secrets and must be changed
+# for any non-local deployment (see .env.example).
+
+x-api-build: &api-build
+  context: .
+  dockerfile: apps/api/Dockerfile
+  target: runtime
+
+x-api-env: &api-env
+  NODE_ENV: production
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL: postgres://app_user:${APP_DB_PASSWORD:-app_user_dev_password}@db:5432/docchat
+  MIGRATION_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres_dev_password}@db:5432/docchat
+  APP_DB_PASSWORD: ${APP_DB_PASSWORD:-app_user_dev_password}
+  WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}
+  BLOB_DIR: /data/blobs
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-5-5}
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-50}
+  MAX_PDF_PAGES: ${MAX_PDF_PAGES:-500}
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres_dev_password}
+      POSTGRES_DB: docchat
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d docchat"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    build: *api-build
+    image: docchat-api
+    command: ["node", "dist/migrate.js"]
+    environment: *api-env
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    build: *api-build
+    image: docchat-api
+    command: ["node", "dist/server.js"]
+    environment: *api-env
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - blobs:/data/blobs
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  worker:
+    build: *api-build
+    image: docchat-api
+    command: ["node", "dist/worker.js"]
+    environment: *api-env
+    volumes:
+      - blobs:/data/blobs
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:4000}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  # Test runner (not started by `docker compose up`):
+  #   docker compose --profile test run --rm test
+  test:
+    profiles: ["test"]
+    build: { context: ., dockerfile: apps/api/Dockerfile, target: test }
+    environment:
+      TEST_DATABASE_HOST: db:5432
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on:
+      db: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  blobs:

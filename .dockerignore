@@ -1,0 +1,9 @@
+**/node_modules
+**/dist
+**/.next
+.git
+.env
+.env.*
+data
+blobs
+eval/results
