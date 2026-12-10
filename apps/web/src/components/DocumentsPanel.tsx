@@ -14,8 +14,11 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function DocumentsPanel() {
+export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentDto[]) => void } = {}) {
   const [docs, setDocs] = useState<DocumentDto[] | null>(null);
+  useEffect(() => {
+    if (docs) onDocuments?.(docs);
+  }, [docs, onDocuments]);
   const [notice, setNotice] = useState<{ kind: "error" | "info"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
