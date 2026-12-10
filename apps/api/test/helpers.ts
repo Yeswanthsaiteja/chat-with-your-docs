@@ -29,6 +29,12 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
   return { ...loadConfig(process.env), WEB_ORIGIN, ...overrides };
 }
 
+/** The real embedding model, loaded once per test process. */
+export function testEmbedder() {
+  const c = testConfig();
+  return sharedEmbedder({ modelDir: c.EMBED_MODEL_DIR, allowRemote: c.EMBED_ALLOW_REMOTE });
+}
+
 export function makeApp(db: Db, overrides: Partial<Config> = {}): Express {
   return createApp({ db, config: testConfig(overrides) }) as Express;
 }
@@ -59,6 +65,7 @@ export async function signUp(app: Express, email = `u-${randomUUID()}@example.te
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { sharedEmbedder } from "../src/embed/embedder.js";
 
 export const XRW = ["X-Requested-With", "test"] as const;
 

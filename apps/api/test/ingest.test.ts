@@ -7,7 +7,7 @@ import { createIngestProcessor } from "../src/ingest/processor.js";
 import { runOneJob } from "../src/jobs/runner.js";
 import { LocalBlobStore } from "../src/storage/blobStore.js";
 import { makeDocx, makeLayoutPdf, makeReportPdf } from "./fixtures.js";
-import { appDb, makeApp, ownerDb, signUp, tempBlobDir, testConfig, upload, type TestUser } from "./helpers.js";
+import { appDb, makeApp, ownerDb, signUp, tempBlobDir, testConfig, testEmbedder, upload, type TestUser } from "./helpers.js";
 
 /** End-to-end ingestion: HTTP upload -> queue -> sandboxed parse -> chunks in Postgres. */
 describe("ingestion pipeline", () => {
@@ -16,7 +16,7 @@ describe("ingestion pipeline", () => {
   let app: Express;
   let blobDir: string;
   let user: TestUser;
-  const processor = createIngestProcessor();
+  const processor = createIngestProcessor({ embedder: testEmbedder() });
 
   const runJob = () =>
     runOneJob({ db, blobs: new LocalBlobStore(blobDir), config: testConfig({ BLOB_DIR: blobDir }), processor, workerId: "test" });
@@ -50,6 +50,9 @@ describe("ingestion pipeline", () => {
     const chunks = await chunksOf(vid);
     expect(chunks.length).toBeGreaterThanOrEqual(4);
     expect(chunks.every((c) => c.user_id === user.id && c.embed_text.startsWith("Document: Annual Report.pdf (v1)"))).toBe(true);
+    // Every chunk is embedded (384-d) and within the model's 512-token window.
+    expect(chunks.every((c) => c.embedding !== null && JSON.parse(c.embedding).length === 384)).toBe(true);
+    expect(chunks.every((c) => c.token_count > 0 && c.token_count <= 512)).toBe(true);
 
     const revenue = chunks.find((c) => c.kind === "table" && c.content.includes("North America"))!;
     expect(revenue.content).toContain("| Region | Q1 | Q2 | Q3 |");

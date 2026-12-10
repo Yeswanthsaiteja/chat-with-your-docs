@@ -2,6 +2,7 @@ import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { config } from "./config.js";
 import { db } from "./db/client.js";
+import { sharedEmbedder } from "./embed/embedder.js";
 import { createIngestProcessor } from "./ingest/processor.js";
 import { drainBlobDeletions, runOneJob } from "./jobs/runner.js";
 import { logger } from "./logger.js";
@@ -18,7 +19,11 @@ process.on("SIGINT", () => (stopping = true));
 async function main() {
   const blobs = new LocalBlobStore(config.BLOB_DIR);
   const workerId = `${hostname()}:${process.pid}`;
-  const processor = createIngestProcessor();
+  const embedder = sharedEmbedder({ modelDir: config.EMBED_MODEL_DIR, allowRemote: config.EMBED_ALLOW_REMOTE });
+  const t0 = Date.now();
+  await embedder.ready(); // fail fast if the model is missing from the image
+  logger.info({ model: embedder.modelId, ms: Date.now() - t0 }, "embedding model loaded");
+  const processor = createIngestProcessor({ embedder });
   logger.info({ workerId }, "worker started");
 
   while (!stopping) {

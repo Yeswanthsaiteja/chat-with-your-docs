@@ -2,24 +2,25 @@ import { sql } from "kysely";
 import { withUser } from "../db/client.js";
 import { PermanentJobError } from "../jobs/queue.js";
 import type { IngestProcessor } from "../jobs/runner.js";
-import { chunkBlocks, estimateTokens } from "./chunker.js";
+import { toVectorLiteral, type Embedder } from "../embed/embedder.js";
+import { chunkBlocks } from "./chunker.js";
 import { KIND_BY_MIME } from "./parse.js";
 import { parseInSandbox } from "./sandbox.js";
 import { UnprocessableDocument } from "./types.js";
 
 export interface ProcessorOptions {
-  countTokens?: (text: string) => number;
+  embedder: Embedder;
 }
 
 const INSERT_BATCH = 200;
 
 /**
- * blob -> (sandboxed) parse -> chunks -> one transaction that replaces the
- * version's chunks and marks it ready. Idempotent: a retry deletes whatever a
- * previous attempt wrote for this version before inserting.
+ * blob -> (sandboxed) parse -> chunks -> embeddings -> one transaction that
+ * replaces the version's chunks and marks it ready. Idempotent: a retry
+ * deletes whatever a previous attempt wrote for this version before inserting.
+ * A version is never `ready` with missing embeddings.
  */
-export function createIngestProcessor(opts: ProcessorOptions = {}): IngestProcessor {
-  const countTokens = opts.countTokens ?? estimateTokens;
+export function createIngestProcessor({ embedder }: ProcessorOptions): IngestProcessor {
 
   return async ({ job, db, blobs, config, progress }) => {
     const v = await withUser(db, job.user_id, (tx) =>
@@ -36,6 +37,14 @@ export function createIngestProcessor(opts: ProcessorOptions = {}): IngestProces
     const kind = KIND_BY_MIME[v.mime];
     if (!kind) throw new PermanentJobError("This file type is not supported.");
 
+    // Progress writes are not awaited inline (they'd stall the parser's callbacks),
+    // but all of them must land before the final transaction, or a late write
+    // would leave stale progress on a version that is already ready.
+    const pending: Promise<unknown>[] = [];
+    const report = (done: number, total: number, unit: string) => {
+      pending.push(progress(done, total, unit).catch(() => {}));
+    };
+
     let parsed;
     try {
       const data = await blobs.read(v.blob_key);
@@ -48,7 +57,7 @@ export function createIngestProcessor(opts: ProcessorOptions = {}): IngestProces
           // Fire-and-forget; also serves as the job heartbeat.
           if (done - last >= 10 || done === total) {
             last = done;
-            void progress(done, total, "pages").catch(() => {});
+            report(done, total, "pages");
           }
         },
       });
@@ -57,6 +66,8 @@ export function createIngestProcessor(opts: ProcessorOptions = {}): IngestProces
       throw err;
     }
 
+    await embedder.ready();
+    const countTokens = (t: string) => embedder.countTokens(t);
     const chunks = chunkBlocks(parsed.blocks, {
       title: v.display_name,
       versionNo: v.version_no,
@@ -65,6 +76,13 @@ export function createIngestProcessor(opts: ProcessorOptions = {}): IngestProces
       countTokens,
     });
     if (chunks.length === 0) throw new PermanentJobError("No readable text was found in this document.", "unsupported");
+
+    // Embedding happens outside the transaction: it is the slow part and holds no locks.
+    const vectors = await embedder.embedDocuments(
+      chunks.map((c) => c.embedText),
+      (done, total) => report(done, total, "chunks"),
+    );
+    await Promise.all(pending);
 
     await withUser(db, job.user_id, async (tx) => {
       // Re-check under lock: a newer version may have retired this one while we parsed.
@@ -82,7 +100,7 @@ export function createIngestProcessor(opts: ProcessorOptions = {}): IngestProces
         await tx
           .insertInto("chunks")
           .values(
-            chunks.slice(i, i + INSERT_BATCH).map((c) => ({
+            chunks.slice(i, i + INSERT_BATCH).map((c, k) => ({
               user_id: job.user_id,
               version_id: job.version_id,
               ordinal: c.ordinal,
@@ -94,6 +112,7 @@ export function createIngestProcessor(opts: ProcessorOptions = {}): IngestProces
               content: c.content,
               embed_text: c.embedText,
               token_count: c.tokenCount,
+              embedding: toVectorLiteral(vectors[i + k]!),
             })),
           )
           .execute();
