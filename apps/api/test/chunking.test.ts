@@ -221,4 +221,38 @@ describe("chunking", () => {
     expect(t.pageEnd).toBe(4);
     expect(pageForOffset(t.pageSpans, t.content.indexOf("Unaudited"))).toBe(4);
   });
+
+  // D53: a statistical table's full header ("Gross private domestic investment: Fixed investment:
+  // Nonresidential: Structures" for each column) can take most of the token budget. Charged against
+  // it, every part held 3–4 rows and the report's chunks doubled.
+  it("keeps room for rows beside a long header that every part of a split table repeats", () => {
+    const label = (k: number) => `Gross private domestic investment (billions of chained dollars): Fixed investment: Nonresidential: Category ${k + 1}`;
+    const header = ["Year", ...Array.from({ length: 11 }, (_, k) => label(k))];
+    const rows = Array.from({ length: 60 }, (_, r) => [`${1970 + r}`, ...Array.from({ length: 11 }, (_, k) => `${(r * 7 + k * 3) % 40}.${k}`)]);
+    const chunks = chunkBlocks([{ type: "table", rows: [header, ...rows], page: 1, pageEnd: 1 }], opts);
+    expect(estimateTokens(tableToMarkdown([header]))).toBeGreaterThan(250);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) {
+      expect(c.content.startsWith(tableToMarkdown([header]))).toBe(true);
+      // Every part but the last carries a real share of rows, not the one or two left after the header.
+      const rowText = c.content.split("\n").slice(2).join("\n");
+      if (c !== chunks[chunks.length - 1]) expect(estimateTokens(rowText)).toBeGreaterThanOrEqual(150);
+    }
+    expect(chunks.reduce((n, c) => n + c.content.split("\n").length - 2, 0)).toBe(60);
+  });
+
+  // D53: the full header repeats a spanning label in every column it covers. Indexed as is, that
+  // repetition made a table outrank the prose sentence that answered a question on word matches.
+  it("indexes each header label of a table once, while the content keeps the full per-column labels", () => {
+    const header = ["Year", "Private investment: Total", "Private investment: Fixed investment: Total", "Private investment: Fixed investment: Residential"];
+    const [chunk] = chunkBlocks([{ type: "table", rows: [header, ["1973", "10.2", "3.5", "-10.5"]], page: 1, pageEnd: 1 }], opts);
+    expect(chunk!.content).toBe(tableToMarkdown([header, ["1973", "10.2", "3.5", "-10.5"]]));
+    expect(chunk!.embedText.match(/Private investment/g)).toHaveLength(1);
+    expect(chunk!.embedText).toContain("Columns: Year | Private investment | Total | Fixed investment | Residential");
+    expect(chunk!.embedText).toContain("| 1973 | 10.2 | 3.5 | -10.5 |");
+    // A plain table is indexed exactly as it reads.
+    const [plain] = chunkBlocks([{ type: "table", rows: [["Item", "Cost"], ["Widget", "12.50"]], page: 1, pageEnd: 1 }], opts);
+    expect(plain!.embedText).toBe(`Document: Report.pdf (v2)\n\n${plain!.content}`);
+  });
 });
+

@@ -14,6 +14,61 @@ export interface PdfText {
   align?: "left" | "right";
 }
 
+/** A horizontal rule drawn on a page. */
+export interface PdfRule {
+  x0: number;
+  x1: number;
+  y: number;
+}
+
+/**
+ * A miniature of the Economic Report's Table B–1 (D53): a header of several lines with spanning
+ * labels over groups of columns, a rule under each spanning label, rules drawn cell by cell
+ * (as the report does), a word hyphenated across header lines, and right-aligned figures.
+ *
+ * Cells: stub 40–80, GDP 80–110, PCE Total 110–140, Goods 140–170, investment Total 170–200,
+ * Fixed Total 200–230, Residential 230–260.
+ */
+export function ruledTable(): { items: PdfText[]; rules: PdfRule[] } {
+  const size = 6.5;
+  const cells: [number, number][] = [[40, 80], [80, 110], [110, 140], [140, 170], [170, 200], [200, 230], [230, 260]];
+  const centred = (text: string, centre: number, y: number): PdfText => ({ text, x: centre - textWidth(text, size) / 2, y, size });
+  const items: PdfText[] = [
+    centred("Personal consumption", 140, 596),
+    centred("Private investment", 215, 593),
+    centred("expenditures", 140, 590),
+    centred("Fixed investment", 230, 578),
+    centred("Gross", 95, 578),
+    centred("domestic", 95, 572),
+    centred("product", 95, 566),
+    { text: "Year", x: 45, y: 566, size },
+    centred("Resi-", 245, 562),
+    centred("Total", 125, 560),
+    centred("Goods", 155, 560),
+    centred("Total", 185, 560),
+    centred("Total", 215, 560),
+    centred("dential", 245, 556),
+  ];
+  const rows = [
+    ["1973", "4.0", "1.8", "0.4", "10.2", "3.5", "-10.5"],
+    ["1974", "-1.9", "-1.6", "-5.6", "-10.4", "-9.9", "-24.6"],
+    ["1975", "2.6", "5.1", "6.1", "-9.8", "-2.6", "7.8"],
+  ];
+  rows.forEach((r, k) => {
+    const y = 540 - k * 7;
+    items.push({ text: r[0]!, x: 45, y, size });
+    r.slice(1).forEach((v, c) => items.push({ text: v, x: cells[c + 1]![1] - 3, y, size, align: "right" }));
+  });
+  const pieces = (y: number, from: number, to: number): PdfRule[] => cells.slice(from, to).map(([x0, x1]) => ({ x0, x1, y }));
+  const rules = [
+    ...pieces(600, 0, 7), // top of the header
+    ...pieces(586, 2, 7), // under "Personal consumption expenditures" and "Private investment": they touch
+    ...pieces(572, 5, 7), // under "Fixed investment"
+    ...pieces(550, 0, 7), // under the whole header
+  ];
+  return { items, rules };
+}
+
 /** Approximate Helvetica advance width (good enough to right-align test numbers). */
 export function textWidth(text: string, size: number): number {
   return text.length * size * 0.5;
@@ -23,7 +78,7 @@ export function textWidth(text: string, size: number): number {
  * A structurally valid PDF where every page is a list of positioned text runs
  * (Helvetica). Pages with no runs are blank (like a scanned page with no text layer).
  */
-export function makeLayoutPdf(pages: PdfText[][]): Buffer {
+export function makeLayoutPdf(pages: PdfText[][], rules: PdfRule[][] = []): Buffer {
   const objs: string[] = [];
   const pageIds: number[] = [];
   let next = 4; // 1: catalog, 2: pages, 3: font
@@ -38,6 +93,9 @@ export function makeLayoutPdf(pages: PdfText[][]): Buffer {
         const x = it.align === "right" ? it.x - textWidth(it.text, size) : it.x;
         return `BT /F1 ${size} Tf ${x.toFixed(2)} ${it.y.toFixed(2)} Td (${it.text.replace(/([\\()])/g, "\\$1")}) Tj ET`;
       })
+      // Each rule is drawn from the origin under a translation, as real reports do, so the
+      // parser has to follow the transformation matrix to place it.
+      .concat((rules[pageIds.length - 1] ?? []).map((r) => `q 1 0 0 1 ${r.x0.toFixed(2)} ${r.y.toFixed(2)} cm 0.5 w 0 0 m ${(r.x1 - r.x0).toFixed(2)} 0 l S Q`))
       .join("\n");
     pageObjs.push(
       `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`,

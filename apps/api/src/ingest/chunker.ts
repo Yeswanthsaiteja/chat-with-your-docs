@@ -55,6 +55,8 @@ const SENTENCE_SPLIT = /(?<=[.!?])\s+(?=["'(\[]?[A-Z0-9])/;
  */
 const TABLE_NOTE_RE = /^(?:\(?\d{1,2}\)|\(?[a-z]\)|[*†‡§]+|notes?:|sources?:)\s*\S/i;
 const TABLE_NOTE_MAX_CHARS = 300;
+/** The least room a table part leaves for rows, however long the header it repeats. */
+const TABLE_ROW_TOKENS = 200;
 const CAPTION_RE = /^(table|tab\.|figure|fig\.|exhibit|schedule|appendix)\s*[\dA-Z]/i;
 
 /** Escapes a table cell for a markdown pipe table: no pipes or newlines can break the grid. */
@@ -97,9 +99,10 @@ export function chunkBlocks(blocks: Block[], opts: ChunkOptions): ChunkDraft[] {
   let pieces: Piece[] = [];
   let piecesTokens = 0;
 
-  const emit = (kind: "text" | "table", content: string, spans: PageSpan[]) => {
+  /** `indexed`: the text to embed and index instead of `content`, when it differs. */
+  const emit = (kind: "text" | "table", content: string, spans: PageSpan[], indexed: string = content) => {
     const pages = spans.map((s) => s.page);
-    const embedText = prefix() + content;
+    const embedText = prefix() + indexed;
     chunks.push({
       ordinal: chunks.length,
       kind,
@@ -205,9 +208,17 @@ export function chunkBlocks(blocks: Block[], opts: ChunkOptions): ChunkDraft[] {
     const [header, ...body] = rows;
     const head = (caption ? `${caption}\n\n` : "") + tableToMarkdown([header!]);
     const rowLine = (r: string[]) => tableToMarkdown([header!, r]).split("\n")[2]!;
+    // What gets embedded and indexed names each label once. A full header repeats a spanning label
+    // in every column it covers ("Gross private domestic investment: …" eight times, D53), which
+    // made a table outrank prose on word matches by sheer repetition. The content the model reads
+    // and quotes keeps the full per-column labels.
+    const labels = [...new Set(header!.flatMap((h) => h.split(": ")).map((x) => x.trim()).filter(Boolean))];
+    const compact = labels.length < header!.join(": ").split(": ").filter(Boolean).length;
+    const indexedHead = (caption ? `${caption}\n\n` : "") + `Columns: ${labels.join(" | ")}`;
 
     const emitPart = (partRows: string[][], partPages: (number | null)[]) => {
       let content = head;
+      const rowsText = partRows.map(rowLine).join("\n");
       const spans: PageSpan[] = [];
       const firstPage = partPages.find((p) => p !== null) ?? b.page;
       if (firstPage !== null && firstPage !== undefined) spans.push({ offset: 0, page: firstPage });
@@ -217,16 +228,20 @@ export function chunkBlocks(blocks: Block[], opts: ChunkOptions): ChunkDraft[] {
         if (pg !== null && spans[spans.length - 1]?.page !== pg) spans.push({ offset: content.length, page: pg });
         content += rowLine(r);
       });
-      emit("table", content, spans);
+      emit("table", content, spans, compact ? `${indexedHead}\n${rowsText}` : content);
     };
 
     const headTokens = count(head);
+    // Rows always get at least TABLE_ROW_TOKENS beside the header that every part repeats. A table
+    // with a full multi-line header (D53) can have a header of 200+ tokens; charged against the
+    // ordinary budget it left room for 3–4 rows a part, and doubled the chunks of a statistical report.
+    const partBudget = () => Math.max(budget(), headTokens + TABLE_ROW_TOKENS);
     let part: string[][] = [];
     let partPages: (number | null)[] = [];
     let partTokens = headTokens;
     body.forEach((r, k) => {
       const c = count(rowLine(r));
-      if (part.length > 0 && partTokens + c > budget()) {
+      if (part.length > 0 && partTokens + c > partBudget()) {
         emitPart(part, partPages);
         part = [];
         partPages = [];

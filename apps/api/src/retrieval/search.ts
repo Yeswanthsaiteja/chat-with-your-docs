@@ -289,7 +289,21 @@ export async function retrieve(
     -- RRF rewards chunks that do well in both arms, so a table of figures, which is often the
     -- best semantic match but scores low on words spread across hundreds of chunks, could be
     -- outvoted by chunks ranked 20th+ in meaning. Only when topK leaves room for it (>= 4).
-    ranked as (select f.*, row_number() over (order by f.score desc, f.vec_rank nulls last) as sr from fused f),
+    -- At most 2 parts of one split table (D53). Every part repeats the table's caption and header, so
+    -- a table whose header matches the question ("housing units … under construction") would fill
+    -- all the places with its parts and crowd out the one sentence that answers it. Neighbouring
+    -- parts are still added after ranking (stitching). Parts of a table share the text up to the
+    -- header's "| ---" line.
+    parts as (
+      select f.*,
+             row_number() over (
+               partition by case when c.kind = 'table' then c.version_id::text || md5(split_part(c.content, '| ---', 1)) else f.id::text end
+               order by f.score desc, f.vec_rank nulls last
+             ) as tr
+      from fused f
+      join chunks c on c.id = f.id and c.user_id = ${userId}
+    ),
+    ranked as (select p.*, row_number() over (order by p.score desc, p.vec_rank nulls last) as sr from parts p where p.tr <= 2 or p.vec_rank = 1),
     kept as (
       select * from ranked
       where sr < ${opts.topK}

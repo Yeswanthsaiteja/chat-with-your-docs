@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { parseDocx } from "../src/ingest/docx.js";
-import { buildLines, findTables, regionToRows, type PageText } from "../src/ingest/layout.js";
+import { buildLines, findTables, regionToRows, regionToTable, type PageText, type RawItem } from "../src/ingest/layout.js";
 import { parsePdf, repairUnmappedPeriods } from "../src/ingest/pdf.js";
 import { parseMarkdown, parseTxt } from "../src/ingest/text.js";
 import { UnprocessableDocument, type Block } from "../src/ingest/types.js";
-import { makeDocx, makeLayoutPdf, makeLongTablePdf, makeReportPdf, makeZip, type PdfText } from "./fixtures.js";
+import { makeDocx, makeLayoutPdf, makeLongTablePdf, makeReportPdf, makeZip, ruledTable, textWidth, type PdfText } from "./fixtures.js";
 
 const pdf = (buf: Buffer, maxPages = 500) => parsePdf(new Uint8Array(buf), { maxPages });
 const tables = (blocks: Block[]) => blocks.filter((b): b is Extract<Block, { type: "table" }> => b.type === "table");
@@ -263,3 +263,70 @@ describe("fonts whose period glyph has no Unicode mapping", () => {
     expect(out.map((i) => i.text)).toEqual(["3.9", "note � here"]);
   });
 });
+
+// D53: statistical tables stack their column labels over several lines, with spanning labels over
+// groups of columns. Read line by line those became rows of scattered words, and a spanning label
+// glued the columns under it together ("7.9 13.5" for Structures and Equipment).
+describe("tables with a header of several lines", () => {
+  const HEADER = [
+    "Year",
+    "Gross domestic product",
+    "Personal consumption expenditures: Total",
+    "Personal consumption expenditures: Goods",
+    "Private investment: Total",
+    "Private investment: Fixed investment: Total",
+    "Private investment: Fixed investment: Residential",
+  ];
+  const DATA = [
+    ["1973", "4.0", "1.8", "0.4", "10.2", "3.5", "-10.5"],
+    ["1974", "-1.9", "-1.6", "-5.6", "-10.4", "-9.9", "-24.6"],
+    ["1975", "2.6", "5.1", "6.1", "-9.8", "-2.6", "7.8"],
+  ];
+  const asRaw = (t: PdfText): RawItem => {
+    const size = t.size ?? 11;
+    const w = textWidth(t.text, size);
+    return { text: t.text, x: t.align === "right" ? t.x - w : t.x, y: t.y, w, size };
+  };
+  const layout = () => {
+    const { items, rules } = ruledTable();
+    const lines = buildLines({ page: 1, width: 612, height: 792, items: items.map(asRaw) });
+    const [region] = findTables(lines);
+    return { lines, region: region!, rules };
+  };
+
+  it("builds one label per column from the stacked lines, spanning labels first, using the rules under them", () => {
+    const { lines, region, rules } = layout();
+    expect(region.dataStart).toBeDefined();
+    // The spanning labels printed above the first line the table finder sees are part of the header.
+    expect(lines[region.start]!.segments[0]!.text).toBe("Personal consumption");
+    expect(regionToTable(lines, region, rules)).toEqual({ rows: [HEADER, ...DATA], unplaced: [] });
+  });
+
+  it("without rules, keeps a label that spans columns as text instead of guessing which columns it covers", () => {
+    const { lines, region } = layout();
+    const { rows, unplaced } = regionToTable(lines, region, []);
+    expect(rows).toEqual([["Year", "Gross domestic product", "Total", "Goods", "Total", "Total", "Residential"], ...DATA]);
+    expect(unplaced).toEqual(["Personal consumption expenditures", "Private investment", "Fixed investment"]);
+  });
+
+  it("reads the rules from a real PDF and keeps no header fragments as stray paragraphs", async () => {
+    const { items, rules } = ruledTable();
+    const filler: PdfText[] = [{ x: 72, y: 700, size: 11, text: "Table 1. Percent changes in output, 1973–1975" }];
+    const { blocks } = await pdf(makeLayoutPdf([[...filler, ...items]], [rules]));
+    const table = blocks.find((b) => b.type === "table");
+    expect(table?.type === "table" && table.rows).toEqual([HEADER, ...DATA]);
+    const paragraphs = blocks.filter((b) => b.type === "paragraph").map((b) => (b.type === "paragraph" ? b.text : ""));
+    expect(paragraphs.join(" ")).not.toMatch(/consumption|investment|Resi-/);
+  });
+
+  it("splits figures that run together in tight columns, but not a number with a space for thousands", () => {
+    const line = (texts: [string, number][]) =>
+      buildLines({ page: 1, width: 612, height: 792, items: texts.map(([text, x]) => ({ text, x, y: 500, w: textWidth(text, 6.5), size: 6.5 })) })[0]!.segments.map((s) => s.text);
+    // Gaps of about 0.6 em: narrower than a column gutter, wider than a space inside one number.
+    expect(line([["405.5", 100], ["10,769.2", 120], ["10,312.3", 150]])).toEqual(["405.5", "10,769.2", "10,312.3"]);
+    expect(line([["4.46", 100], ["5.50–5.50", 117]])).toEqual(["4.46", "5.50–5.50"]);
+    expect(line([["14", 100], ["769", 110]])).toEqual(["14 769"]);
+    expect(line([["Total", 100], ["12.5", 120]])).toEqual(["Total 12.5"]);
+  });
+});
+

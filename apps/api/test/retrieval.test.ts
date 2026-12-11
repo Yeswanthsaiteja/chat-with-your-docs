@@ -422,3 +422,43 @@ describe("the vector arm's best match against a crowd of word matches", () => {
     expect(r.chunks.filter((c) => c.vecRank !== null || c.lexRank !== null).length).toBe(4);
   });
 });
+
+// D53: every part of a split table repeats its caption and header. When the header matches the
+// question, the parts filled every place and crowded out the sentence that answered it (eval E01).
+describe("parts of one table against the sentence that answers", () => {
+  let db: Db;
+  let owner: Db;
+  let blobDir: string;
+  let gus: TestUser;
+  const embedder = testEmbedder();
+
+  beforeAll(async () => {
+    db = appDb();
+    owner = ownerDb();
+    blobDir = await tempBlobDir();
+    const app = makeApp(db, { BLOB_DIR: blobDir });
+    gus = await signUp(app);
+    const rows = Array.from({ length: 150 }, (_, r) => `| ${1900 + r} | ${(r * 37) % 900 + 100}.${r % 10} | ${(r * 53) % 900 + 100}.${r % 7} | ${(r * 71) % 900 + 100}.${r % 3} |`);
+    await upload(
+      gus,
+      "tables.md",
+      `# Statistical tables\n\nTable B–36. New private housing units started, under construction, and completed\n\n| Year | New private housing units started | New private housing units under construction | New private housing units completed |\n| --- | --- | --- | --- |\n${rows.join("\n")}`,
+    );
+    await upload(gus, "letter.md", "# Letter\n\nWe have also built more homes: there are now 1.7 million housing units under construction across the country, near a record.");
+    const deps = { db, blobs: new LocalBlobStore(blobDir), config: testConfig({ BLOB_DIR: blobDir }), processor: createIngestProcessor({ embedder }), workerId: "t" };
+    while (await runOneJob(deps));
+  }, 120_000);
+  afterAll(async () => {
+    await db.destroy();
+    await owner.destroy();
+    await rm(blobDir, { recursive: true, force: true });
+  });
+
+  it("lets at most two parts of one table into the ranked passages", async () => {
+    const r = await withUser(db, gus.id, (tx) =>
+      retrieve(tx, gus.id, "How many housing units are under construction?", embedder, { ...OPTS, candidates: 40, topK: 4, maxStitched: 0 }),
+    );
+    expect(r.chunks.filter((c) => c.kind === "table").length).toBeLessThanOrEqual(2);
+    expect(r.chunks.some((c) => c.content.includes("1.7 million housing units under construction"))).toBe(true);
+  });
+});

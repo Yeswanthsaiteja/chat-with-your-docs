@@ -1,4 +1,4 @@
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import {
   buildLines,
   findTables,
@@ -9,6 +9,7 @@ import {
   type Line,
   type PageText,
   type RawItem,
+  type Rule,
 } from "./layout.js";
 import { UnprocessableDocument, type ParsedDocument } from "./types.js";
 
@@ -79,10 +80,15 @@ export async function parsePdf(data: Uint8Array, opts: PdfOptions): Promise<Pars
     stripRunningText(withLines);
 
     const bodySize = weightedBodySize(withLines.flatMap((p) => p.lines));
-    const analysed = withLines.map((p) => {
+    const analysed: { page: number; lines: Line[]; tables: ReturnType<typeof findTables>; rules?: Rule[] }[] = withLines.map((p) => {
       const lines = reorderTwoColumnProse(p.lines, p.width);
       return { page: p.page, lines, tables: findTables(lines) };
     });
+    // Rules are read only where a table has a multi-line header: they say which columns a
+    // spanning label covers (D53). Reading the drawing operators costs time, so not every page.
+    for (const p of analysed) {
+      if (p.tables.some((t) => t.dataStart !== undefined)) p.rules = await horizontalRules(await doc.getPage(p.page));
+    }
     return { blocks: linesToBlocks(analysed, bodySize), pageCount: total };
   } finally {
     await task.destroy();
@@ -138,5 +144,56 @@ export function repairUnmappedPeriods(items: FontItem[]): FontItem[] {
     leader.has(it.font) && !hasPeriod.has(it.font) && it.text.includes(UNMAPPED) ? { ...it, text: it.text.replaceAll(UNMAPPED, ".") } : it,
   );
   return repaired.filter((it) => !(leader.has(it.font) && LEADER_RE.test(it.text)));
+}
+
+type PdfPage = Awaited<ReturnType<Awaited<ReturnType<typeof getDocument>["promise"]>["getPage"]>>;
+type Matrix = [number, number, number, number, number, number];
+const PAINT_OPS = new Set<number>([OPS.stroke, OPS.closeStroke, OPS.fill, OPS.eoFill, OPS.fillStroke, OPS.eoFillStroke, OPS.closeFillStroke, OPS.closeEOFillStroke]);
+
+/**
+ * Horizontal lines drawn on a page (painted paths at most 1.5 units tall and 3+ wide), in the same
+ * coordinates as the text. Follows the transformation matrix through save/restore, transforms and
+ * form XObjects. If pdfjs reports paths in a shape this doesn't recognise, the page simply has no
+ * rules, and spanning header labels stay as text rather than being guessed onto columns.
+ */
+async function horizontalRules(page: PdfPage): Promise<Rule[]> {
+  let ops;
+  try {
+    ops = await page.getOperatorList();
+  } catch {
+    return [];
+  }
+  const mul = (m: Matrix, t: Matrix): Matrix => [
+    m[0] * t[0] + m[2] * t[1],
+    m[1] * t[0] + m[3] * t[1],
+    m[0] * t[2] + m[2] * t[3],
+    m[1] * t[2] + m[3] * t[3],
+    m[0] * t[4] + m[2] * t[5] + m[4],
+    m[1] * t[4] + m[3] * t[5] + m[5],
+  ];
+  const isMatrix = (a: unknown): a is Matrix => Array.isArray(a) && a.length === 6 && a.every(Number.isFinite);
+  let ctm: Matrix = [1, 0, 0, 1, 0, 0];
+  const stack: Matrix[] = [];
+  const rules: Rule[] = [];
+  ops.fnArray.forEach((fn, i) => {
+    const args = ops.argsArray[i] as unknown[] | null;
+    if (fn === OPS.save || fn === OPS.paintFormXObjectBegin) {
+      stack.push(ctm);
+      if (fn === OPS.paintFormXObjectBegin && isMatrix(args?.[0])) ctm = mul(ctm, args[0]);
+    } else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) {
+      ctm = stack.pop() ?? ctm;
+    } else if (fn === OPS.transform && isMatrix(args)) {
+      ctm = mul(ctm, args);
+    } else if (fn === OPS.constructPath && args && PAINT_OPS.has(args[0] as number)) {
+      const mm = args[2] as ArrayLike<number> | undefined;
+      if (!mm || mm.length !== 4 || !Array.from(mm).every(Number.isFinite)) return;
+      const pt = (x: number, y: number) => [ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]] as const;
+      const [ax, ay] = pt(mm[0]!, mm[1]!);
+      const [bx, by] = pt(mm[2]!, mm[3]!);
+      const [x0, x1, y0, y1] = [Math.min(ax, bx), Math.max(ax, bx), Math.min(ay, by), Math.max(ay, by)];
+      if (y1 - y0 <= 1.5 && x1 - x0 >= 3) rules.push({ y: (y0 + y1) / 2, x0, x1 });
+    }
+  });
+  return rules;
 }
 
