@@ -104,7 +104,7 @@ export function conversationsRouter(db: Db, config: Config, embedder: Embedder, 
         .set({
           ...(body.title !== undefined ? { title: body.title } : {}),
           ...(body.documentIds !== undefined ? { scope_document_ids: body.documentIds ? [...new Set(body.documentIds)] : null } : {}),
-          updated_at: new Date(),
+          updated_at: sql<Date>`now()`,
         })
         .where("id", "=", id)
         .where("user_id", "=", userId)

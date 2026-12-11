@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import type { ChatEvent, ChatStage, MessageDto } from "@app/shared";
 import type { Config } from "../config.js";
 import { withUser, type Db } from "../db/client.js";
@@ -52,7 +53,7 @@ export async function askQuestion(
       .executeTakeFirstOrThrow();
     await tx
       .updateTable("conversations")
-      .set({ updated_at: new Date(), ...(conv.title === DEFAULT_TITLE && history.length === 0 ? { title: titleFrom(question) } : {}) })
+      .set({ updated_at: sql<Date>`now()`, ...(conv.title === DEFAULT_TITLE && history.length === 0 ? { title: titleFrom(question) } : {}) })
       .where("id", "=", conversationId)
       .execute();
     const overBudget = config.LLM_DAILY_TOKEN_BUDGET > 0 && (await tokensUsedToday(tx, userId)) >= config.LLM_DAILY_TOKEN_BUDGET;

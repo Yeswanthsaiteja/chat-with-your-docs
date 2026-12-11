@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import type { Selectable } from "kysely";
 import {
   ANSWER_ERROR_TEXT,
@@ -216,6 +217,6 @@ export async function saveAssistantMessage(tx: Tx, userId: string, conversationI
       )
       .execute();
   }
-  await tx.updateTable("conversations").set({ updated_at: new Date() }).where("id", "=", conversationId).where("user_id", "=", userId).execute();
+  await tx.updateTable("conversations").set({ updated_at: sql<Date>`now()` }).where("id", "=", conversationId).where("user_id", "=", userId).execute();
   return msg.id;
 }

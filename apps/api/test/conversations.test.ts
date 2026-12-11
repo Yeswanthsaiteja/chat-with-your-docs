@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 import type { Express } from "express";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Db } from "../src/db/client.js";
 import { createIngestProcessor } from "../src/ingest/processor.js";
 import { runOneJob } from "../src/jobs/runner.js";
@@ -41,6 +41,22 @@ describe("conversations", () => {
     await db.destroy();
     await owner.destroy();
     await rm(blobDir, { recursive: true, force: true });
+  });
+
+  it("lists a new conversation first even when the app's clock is ahead of the database's", async () => {
+    // Every conversation timestamp must come from one clock (Postgres): a skewed app clock once misordered the list.
+    const older = await newConversation(alice, { title: "Older" });
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60 * 60 * 1000 });
+    try {
+      await ask(alice, older, "When does dental coverage begin?");
+    } finally {
+      vi.useRealTimers();
+    }
+    const newer = await newConversation(alice, { title: "Newer" });
+    const list = await alice.agent.get("/conversations").expect(200);
+    expect(list.body.conversations[0]).toMatchObject({ id: newer });
+    await alice.agent.delete(`/conversations/${older}`).set(...XRW).expect(204);
+    await alice.agent.delete(`/conversations/${newer}`).set(...XRW).expect(204);
   });
 
   it("creates, lists, renames, rescopes and deletes", async () => {
