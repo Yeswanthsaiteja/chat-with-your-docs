@@ -51,14 +51,15 @@ export async function parsePdf(data: Uint8Array, opts: PdfOptions): Promise<Pars
       const page = await doc.getPage(n);
       const viewport = page.getViewport({ scale: 1 });
       const content = await page.getTextContent();
-      const items: RawItem[] = [];
+      const fontItems: FontItem[] = [];
       for (const it of content.items) {
         if (!("str" in it)) continue;
         const [a, b, c, d, e, f] = it.transform as number[];
         // Skip rotated/vertical text: it breaks line grouping and is rare in body text.
         if (Math.abs(b!) > Math.abs(a!) * 0.2 || Math.abs(c!) > Math.abs(d!) * 0.2) continue;
-        items.push({ text: it.str, x: e!, y: f!, w: it.width, size: Math.hypot(c!, d!) || it.height || 10 });
+        fontItems.push({ text: it.str, font: it.fontName, x: e!, y: f!, w: it.width, size: Math.hypot(c!, d!) || it.height || 10 });
       }
+      const items: RawItem[] = repairUnmappedPeriods(fontItems).map(({ font: _font, ...item }) => item);
       pages.push({ page: n, width: viewport.width, height: viewport.height, items });
       page.cleanup();
       if (n % 10 === 0 || n === total) opts.onProgress?.(n, total);
@@ -108,3 +109,34 @@ function weightedBodySize(all: Line[]): number {
   for (const [k, n] of bySize) if (n > bestN) [best, bestN] = [k, n];
   return best;
 }
+
+type FontItem = RawItem & { font: string };
+
+const UNMAPPED = "\uFFFD";
+/** A dot leader ("United States ........ 1.6"), once repaired: layout filler, not content. */
+const LEADER_RE = /^\s*\.{4,}\s*$/;
+
+/**
+ * Some PDFs embed a font whose period glyph has no Unicode mapping, so pdfjs returns
+ * U+FFFD for it: "1�6" instead of "1.6" (the Economic Report's statistical tables, D51).
+ *
+ * A wrong character is worse than an unknown one ("1�234" read as "1.234" would be a
+ * wrong number), so this repairs a font only on evidence that its "�" is the period:
+ * - on this page the font has a dot leader, a run of 3+ "�" (leaders are periods), and
+ * - the font has no real "." anywhere on the page (if "." is mapped, "�" is something else).
+ * Other fonts, and every "�" without that evidence, are left alone. Leader items are then
+ * dropped: they only fill the space between a row label and its numbers.
+ */
+export function repairUnmappedPeriods(items: FontItem[]): FontItem[] {
+  const leader = new Set<string>();
+  const hasPeriod = new Set<string>();
+  for (const it of items) {
+    if (it.text.includes(UNMAPPED.repeat(3))) leader.add(it.font);
+    if (it.text.includes(".")) hasPeriod.add(it.font);
+  }
+  const repaired = items.map((it) =>
+    leader.has(it.font) && !hasPeriod.has(it.font) && it.text.includes(UNMAPPED) ? { ...it, text: it.text.replaceAll(UNMAPPED, ".") } : it,
+  );
+  return repaired.filter((it) => !(leader.has(it.font) && LEADER_RE.test(it.text)));
+}
+

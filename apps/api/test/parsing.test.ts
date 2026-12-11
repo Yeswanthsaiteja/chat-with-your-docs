@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseDocx } from "../src/ingest/docx.js";
 import { buildLines, findTables, regionToRows, type PageText } from "../src/ingest/layout.js";
-import { parsePdf } from "../src/ingest/pdf.js";
+import { parsePdf, repairUnmappedPeriods } from "../src/ingest/pdf.js";
 import { parseMarkdown, parseTxt } from "../src/ingest/text.js";
 import { UnprocessableDocument, type Block } from "../src/ingest/types.js";
 import { makeDocx, makeLayoutPdf, makeLongTablePdf, makeReportPdf, makeZip, type PdfText } from "./fixtures.js";
@@ -228,5 +228,38 @@ describe("Markdown and text parsing", () => {
       { type: "paragraph", text: "First line still first.", page: null },
       { type: "paragraph", text: "Second.", page: null },
     ]);
+  });
+});
+
+// D51: the Economic Report's table font has no Unicode mapping for its period glyph, so
+// pdfjs gave "1�6" for 1.6 and "�������" for dot leaders.
+describe("fonts whose period glyph has no Unicode mapping", () => {
+  const item = (text: string, font: string, x = 0) => ({ text, font, x, y: 100, w: 10, size: 7 });
+
+  it("turns the font's � into a period when the page shows its dot leaders, and drops the leaders", () => {
+    const out = repairUnmappedPeriods([
+      item("United States", "f3"),
+      item("�".repeat(40), "f3", 60),
+      item("1", "f3", 200),
+      item("�", "f3", 204),
+      item("6", "f3", 206),
+      item("14,769�9", "f3", 240),
+    ]);
+    expect(out.map((i) => i.text)).toEqual(["United States", "1", ".", "6", "14,769.9"]);
+  });
+
+  it("leaves � alone in a font with no leader on the page: no evidence it's a period", () => {
+    const out = repairUnmappedPeriods([item("1�234", "f3"), item("Total", "f3")]);
+    expect(out.map((i) => i.text)).toEqual(["1�234", "Total"]);
+  });
+
+  it("leaves � alone in a font that also has a real period: then � is some other glyph", () => {
+    const out = repairUnmappedPeriods([item("���", "f3"), item("U.S. 2�5", "f3")]);
+    expect(out.map((i) => i.text)).toEqual(["���", "U.S. 2�5"]);
+  });
+
+  it("repairs only the font with the evidence, not other fonts on the page", () => {
+    const out = repairUnmappedPeriods([item("�".repeat(8), "f3"), item("3�9", "f3"), item("note � here", "f4")]);
+    expect(out.map((i) => i.text)).toEqual(["3.9", "note � here"]);
   });
 });
