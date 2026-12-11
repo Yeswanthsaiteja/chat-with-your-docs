@@ -135,3 +135,8 @@ A truthful record of places where the AI assistant (Claude Code) was wrong, was 
 - **Popover too transparent:** the first glass popover let the dark message bubbles show through and hurt legibility. It now uses a more opaque variant.
 - Checked in the rebuilt production container (strict CSP) in light, dark and mobile sizes: sign-up, upload, ask, citation, scope picker, drawer, password change and account deletion (on a throwaway account, deleted afterwards). No console errors. Reduced motion was checked only by confirming the rule ships in the CSS; I had no way to emulate the setting in the browser.
 
+## 2026-12-11: theme setting, reduced-motion check
+
+- My first reduced-motion probe "proved" less than it seemed. The scripted sign-in was missing the CSRF header (403), so `/settings` and `/app` were only loading screens. It also sampled 60 ms after navigation, before the page had painted. Rerun with the header, sampling two frames after each page's real content appeared: the results are in D49. One sample on `/settings` showed faded elements under reduce, but it didn't reproduce in three fresh loads.
+- The browser pane was hidden during the checks, so its screenshots lagged behind the page; two looked blank mid-load. I confirmed the page state through the DOM instead of trusting those screenshots.
+

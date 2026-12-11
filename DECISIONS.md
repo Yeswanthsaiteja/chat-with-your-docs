@@ -586,3 +586,15 @@ The interface got glass surfaces, soft ambient glows, page transitions, staggere
   - Glass surfaces stay 78–94% opaque, so text contrast doesn't depend on what is behind them.
 - **Gotcha:** the CSS minifier (Lightning CSS) treats `backdrop-filter` and `-webkit-backdrop-filter` as one property and keeps the last one written. With the prefixed line second, the build shipped only the prefix, which Chrome ignores, so there was no blur. Write only the standard property; the minifier adds the prefix for Safari itself.
 
+## D49. A theme choice in Settings (System, Light, Dark)
+
+Settings → Appearance offers System (the default, as before), Light and Dark.
+
+- **Stored in a cookie, applied by the server.** The choice is a plain `docchat_theme` cookie (a display preference: not httpOnly, nothing secret, a year long). The root layout reads it and renders `<html data-theme="…">`, so the first paint already has the right theme. Saving it in localStorage would have needed a script before paint, and an inline script needs special handling under the CSP; a wrong-theme flash would be worse. "System" deletes the cookie.
+- **CSS:** each dark block is written twice, once under `@media (prefers-color-scheme: dark)` scoped to `:root:not([data-theme="light"])`, and once under `:root[data-theme="dark"]`. The copies must stay identical. Light also sets `color-scheme: light`, so native controls don't turn dark on a dark system.
+- **The control** is a radio group (arrow keys, screen readers, visible focus) with a sliding highlight. Switching cross-fades the colours for 400 ms, except under reduced motion.
+
+**Reduced motion, verified in a real browser.** Headless Chrome with `prefers-reduced-motion: reduce` emulated over the DevTools protocol, signed in as a throwaway account:
+- With reduce: every animation on `/login`, `/settings` and `/app` lasted ≤ 0.01 ms, the background drift was off, button transitions were 0.01 ms, and the chat scrolled instantly.
+- With no preference: the same pages ran their entrances (420–460 ms) and the 40 s drift, and buttons had their 160 ms transitions.
+
