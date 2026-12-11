@@ -646,3 +646,63 @@ E08 ("What was Canada's real GDP growth rate in 2022?") was answerable after D51
 - The real PDF stays at 8/10 because E07 failed this run. Its passages are identical with and without the slot (checked by id). The model added "the table headings are garbled, so this column assignment is inferred" to a correct 7.9, and the support check dropped the hedged claim. That's run-to-run variance in the answer plus the check's strictness (D43), not retrieval. Table B–1's multi-row header is still garbled by the parser, which makes such hedges likely; that's the next parser issue.
 - E05 still fails on the support check, as before.
 
+## D53. Tables with a header of several lines
+
+The Economic Report's statistical tables stack their column labels over several lines. Spanning labels such as "Personal consumption expenditures" sit over groups of columns, and some label lines are printed above the first line the table finder sees. The parser read those lines as rows of scattered words, which caused several problems:
+- Spanning labels became stray paragraphs.
+- A spanning label wider than one column glued its columns together ("7.9 13.5" for Structures and Equipment in Table B–1).
+- In E07, the model answered with a hedge ("the headings are garbled, so this column assignment is inferred"), and the support check dropped the claim.
+
+**Header and columns (`layout.ts`):**
+- **What counts as a multi-line header:** a table opens with two or more lines holding no figures, followed by lines holding several. Short label lines directly above join the header if they're in the same print size, aren't a caption, and nothing on them ends in punctuation.
+- **Columns** come from the lines with figures only. A section label inside the table ("Value added") is a row of its own and no longer glues columns.
+- **Stacked labels** join into one label, and a word hyphenated across lines is re-joined ("Struc-" + "tures").
+- **Spanning labels:** the PDF's rule lines decide which columns a label spans. A label spans columns only if a rule is drawn just under it across two or more columns. Text width can't tell: "Exports" over three narrow columns is no wider than one column.
+  - The label governs the columns under its rule.
+  - Rules under neighbouring labels often touch, so a shared rule is split between its labels, each centred over its own columns.
+  - The rule under the whole header doesn't count.
+- **Column headers** read as the path from top to bottom: "Gross private domestic investment: Fixed investment: Nonresidential: Structures".
+- **When the rules are drawn cell by cell** (as in this report), their pieces are the cells. A label belongs to the cell it's centred in, since labels are centred and figures right-aligned, so they needn't overlap. The cells are also the columns whenever every figure sits inside one: right-aligned figures widen down a table (7-digit values) until gap-based columns run together (Table B–57).
+- **What is never guessed:** a label over several columns with no rule under it isn't attached to any columns. Neither is the label of a column without figures. Both are kept as text before the table, so a table without rules keeps its leaf labels and loses nothing.
+
+**Reading rules (`pdf.ts`):** rules are read only on pages with such a header. Reading takes horizontal painted paths from pdfjs's operator list, follows the transformation matrix through save/restore and forms, and uses no rendering. If the path format isn't recognised, a page has no rules and the labels stay text. Parsing the report takes 3.3 s instead of 2.7 s.
+
+**Footnote marks and merged figures (`layout.ts`):**
+- Footnote marks aren't figures: numbers in smaller print ("2023 ¹" stays "2023 1"), and a bare one- or two-digit number on a line that is mostly words. Otherwise "parts ²" made a header line look like data.
+- **Merged figures** (an existing fault exposed by the new columns): a piece made only of figures with visible gaps ("405.5 10,769.2 10,312.3", "4.46 5.50–5.50 3.00–3.00") is split into cells. The exception is two neighbours that could be one number with a space as thousands separator ("14 769"). With a clear header above a merged cell, a reader could take the first figure for the column's value: that's a wrong answer, so these splits were needed before the header change could ship.
+
+**Checked on the whole report:** I compared every page's figures before and after. No figure was lost; the only additions are header parts such as "(2017=100)", which now repeat in each column they cover. Examples:
+- **B–1:** 12 correct columns, one header row.
+- **B–2:** "…: Federal: National defense".
+- **B–8:** 12 columns where 5 used to share one cell.
+- **B–32:** "Business sector" and "Nonfarm business sector" under each measure.
+- **B–41:** labels centred away from their figures.
+- **B–57:** 14 columns where figures used to merge.
+- **B–61:** "2023 1" and "2024 1" as separate columns.
+
+**Side effects and their fixes:**
+- **More chunks:** full headers are long, and every part of a split table repeats its header. Charged against the 350-token budget, that left 3–4 rows a part and took the report from 2,197 chunks to 4,283. Ingestion of the eval set went from 169 s to 379 s, and E01 fell out of retrieval. Rows now always get at least 200 tokens beside the header (`TABLE_ROW_TOKENS`), giving 2,716 chunks and 264–269 s.
+- **Repetition in the index:** the header repeats a spanning label in every column, so tables outranked prose on word matches. The embedded and indexed text of such a table now names each label once ("Columns: …"). The content the model reads and quotes keeps the full labels; plain tables are indexed exactly as before.
+- **Crowding:** every part of a table repeats its caption and header, so one table whose header matched could fill all 8 places (E01: 7 of 8 were Table B–36). At most two parts of one table now enter the ranking, and neighbouring parts are still stitched on afterwards. The reserved best-by-meaning slot (D52) still applies.
+- **Tried and dropped:** normalising tables' word scores by length brought E01 back but pushed E07's page out of the passages.
+
+**Tests (7 new):**
+- A miniature of B–1 with cell-by-cell rules (with rules, and without rules, where spanning labels must stay text).
+- The same as a real PDF with drawn rules. It fails with rule reading switched off.
+- Splitting merged figures.
+- The row allowance. It fails without the allowance.
+- Indexing each label once.
+- The two-parts cap. It fails without the cap.
+
+**Live eval** (three runs, all committed):
+
+| run | real PDF | core | notes |
+|---|---|---|---|
+| headers only | 8/10 | 31/31 | E07 answered from a clean header; E01 not retrieved; 379 s ingest |
+| + row allowance | 7/10 | 31/31 | E01 not retrieved; E07's correct 7.9 dropped by the support check |
+| + compact index, two-parts cap | 8/10 | 31/31 | E07 and E08 pass; E01 not retrieved; 269 s ingest |
+
+- E05 still fails on the support check, as before.
+- **E01 is lost.** Expected-passage retrieval is 7/8, down from 8/8. Its sentence in the President's letter ranks about 33rd on meaning, and the housing chapter (pages 150–177) outranks it. The letter isn't marked as the letter anywhere the index can see. E01 only began passing in D51/D52, and I stopped rather than fit the ranking to one question.
+- **Still not perfect:** a few headers stay incomplete, with the missing labels kept as text. Examples are the NYSE group label on B–56 and labels on chart pages read as tables. Hyphen repair can't tell a line-break hyphen from a real one ("Highgrade").
+

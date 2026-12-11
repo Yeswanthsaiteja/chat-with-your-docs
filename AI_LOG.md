@@ -145,3 +145,11 @@ A truthful record of places where the AI assistant (Claude Code) was wrong, was 
 - The user found the D48 polish "simple with no animations". Their Mac doesn't have Reduce motion turned on, so the effects did run; they were just too subtle. I should have made them visible enough to notice the first time.
 - My repeated web-image rebuilds (four in one evening) left old images and build cache that filled the disk to 1.4 GB free. Docker Desktop stopped, which took the API down mid-check: the test question failed with "connection interrupted" (`ERR_CONNECTION_REFUSED`). It wasn't the frontend. I checked the sign-in page on a local dev server instead. The pending-answer orb and the claims appearing one by one were not seen in a live answer.
 
+## 2026-12-12: multi-line table headers
+
+- **Classified labels by width first.** My first version called any label overlapping two columns a spanning label. The comparison over the whole report showed narrow spanning labels ("Exports" over three columns) attached to one column, and ordinary labels pushed out of tables. Rules now decide (D53).
+- **Dropped text silently.** A label over a column with no figures, and labels centred away from their right-aligned figures, vanished from the output. Caught by comparing every page's figures before and after (pages 97 and 464); such labels are now kept as text.
+- **Shipped-looking headers over merged cells.** After the header fix, some cells still held several figures ("71,410 70,499 911") under a now-clear column label, which is worse than the old garbled header. Found in the per-page review; split before going further.
+- **Cost found by the eval, not by me.** The full headers nearly doubled the report's chunks and knocked E01 out of retrieval. I measured chunk counts only after the first eval run. Fixed the count (row allowance), the repetition in the index and the crowding; E01 is still lost, and that is reported as is.
+- **One fix tried and reverted:** length-normalised word scores for tables brought E01 back but pushed E07's page out.
+
