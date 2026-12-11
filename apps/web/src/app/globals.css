@@ -129,19 +129,6 @@
 }
 
 @layer base {
-  /* Ambient glow behind every page: three soft blobs in the palette's own tints, drifting slowly. */
-  body::before {
-    content: "";
-    position: fixed;
-    inset: -25%;
-    z-index: -1;
-    pointer-events: none;
-    background:
-      radial-gradient(32% 28% at 18% 14%, color-mix(in oklch, var(--color-amber-200) var(--glow-strength), transparent), transparent 70%),
-      radial-gradient(30% 26% at 84% 18%, color-mix(in oklch, var(--color-emerald-700) calc(var(--glow-strength) / 2), transparent), transparent 70%),
-      radial-gradient(40% 34% at 60% 92%, color-mix(in oklch, var(--color-zinc-300) var(--glow-strength), transparent), transparent 70%);
-    animation: ambient-drift 40s ease-in-out infinite alternate;
-  }
   ::selection {
     background: color-mix(in oklch, var(--color-amber-200) 70%, transparent);
   }
@@ -417,10 +404,6 @@
   }
 }
 
-@keyframes ambient-drift {
-  from { transform: translate3d(0, 0, 0) scale(1); }
-  to { transform: translate3d(-3%, 2%, 0) scale(1.06); }
-}
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
@@ -444,13 +427,13 @@
   from { opacity: 0; }
 }
 @keyframes fade-up {
-  from { opacity: 0; transform: translateY(8px); }
+  from { opacity: 0; transform: translateY(14px); filter: blur(3px); }
 }
 @keyframes page-in {
-  from { opacity: 0; transform: translateY(6px) scale(0.995); }
+  from { opacity: 0; transform: translateY(14px) scale(0.985); filter: blur(6px); }
 }
 @keyframes msg-in {
-  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  from { opacity: 0; transform: translateY(14px) scale(0.96); filter: blur(4px); }
 }
 @keyframes slide-in-right {
   from { opacity: 0; transform: translateX(24px); }
@@ -473,6 +456,384 @@
   0% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--color-amber-300) 0%, transparent); }
   30% { box-shadow: 0 0 0 4px color-mix(in oklch, var(--color-amber-300) 70%, transparent); }
   100% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--color-amber-300) 0%, transparent); }
+}
+
+/* ───────────────────────── Bold layer (D50) ─────────────────────────
+ * The aurora backdrop, pointer-driven effects and the sign-in demo. Pointer effects read
+ * --mx/--my (pointer position inside the element), --rx/--ry (tilt) and --px/--py (pointer
+ * across the window, -1…1), which <Effects /> sets through the CSSOM. The CSP's style-src
+ * governs style attributes in markup, not CSSOM writes, so this works under the strict policy.
+ */
+@property --angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+/* Aurora: three slow colour fields in the palette's tints, a fading grid and film grain. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.backdrop .blob {
+  position: absolute;
+  width: 70vmax;
+  height: 70vmax;
+  border-radius: 9999px;
+  background: radial-gradient(closest-side, color-mix(in oklch, var(--blob) var(--blob-strength, 34%), transparent), transparent);
+  translate: calc(var(--px, 0) * var(--depth, 24px)) calc(var(--py, 0) * var(--depth, 24px));
+  transition: translate 900ms var(--ease-out);
+  will-change: transform;
+}
+.backdrop .blob-1 {
+  --blob: var(--color-amber-300);
+  --blob-strength: 42%;
+  --depth: -36px;
+  top: -32vmax;
+  left: -22vmax;
+  animation: blob-a 22s ease-in-out infinite alternate;
+}
+.backdrop .blob-2 {
+  --blob: var(--color-emerald-700);
+  --blob-strength: 20%;
+  --depth: 28px;
+  top: -26vmax;
+  right: -30vmax;
+  animation: blob-b 27s ease-in-out infinite alternate;
+}
+.backdrop .blob-3 {
+  --blob: var(--color-blue-700);
+  --blob-strength: 16%;
+  --depth: -20px;
+  bottom: -40vmax;
+  left: 15vw;
+  animation: blob-c 31s ease-in-out infinite alternate;
+}
+.backdrop .grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, color-mix(in oklch, var(--color-zinc-900) 7%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklch, var(--color-zinc-900) 7%, transparent) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 75% 55% at 50% 0%, #000 20%, transparent 75%);
+  animation: grid-pan 60s linear infinite;
+}
+.backdrop .grain {
+  position: absolute;
+  inset: -50%;
+  opacity: 0.07;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+@keyframes blob-a {
+  to { transform: translate(18vmax, 10vmax) scale(1.15); }
+}
+@keyframes blob-b {
+  to { transform: translate(-16vmax, 14vmax) scale(0.9); }
+}
+@keyframes blob-c {
+  to { transform: translate(10vmax, -18vmax) scale(1.2); }
+}
+@keyframes grid-pan {
+  to { background-position: 48px 48px; }
+}
+
+/* Cursor spotlight: a soft amber glow that follows the pointer inside the element. */
+.spotlight {
+  position: relative;
+  isolation: isolate;
+}
+.spotlight::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(320px circle at var(--mx, 50%) var(--my, 50%), color-mix(in oklch, var(--color-amber-300) 26%, transparent), transparent 65%);
+  opacity: 0;
+  transition: opacity 300ms ease;
+}
+.spotlight:hover::after {
+  opacity: 1;
+}
+
+/* A rotating gradient border: always on (.glow-border), on hover (.glow-hover), or while focused (.glow-focus). */
+.glow-border,
+.glow-hover,
+.glow-focus {
+  position: relative;
+}
+.glow-border::before,
+.glow-hover::before,
+.glow-focus::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  padding: 1.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--angle),
+    transparent 0deg,
+    color-mix(in oklch, var(--color-amber-400) 90%, transparent) 70deg,
+    color-mix(in oklch, var(--color-emerald-700) 80%, transparent) 150deg,
+    color-mix(in oklch, var(--color-blue-700) 70%, transparent) 220deg,
+    transparent 300deg
+  );
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: angle-spin 5s linear infinite;
+  transition: opacity 400ms ease;
+}
+.glow-hover::before,
+.glow-focus::before {
+  opacity: 0;
+}
+.glow-hover:hover::before,
+.glow-focus:focus-within::before {
+  opacity: 1;
+}
+@keyframes angle-spin {
+  to { --angle: 360deg; }
+}
+
+/* Buttons: a light sweep on hover, a ripple where you click (spans added by <Effects />). */
+.btn {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.btn-primary::after,
+.btn-danger::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 35%, oklch(100% 0 0 / 0.28) 50%, transparent 65%);
+  transform: translateX(-120%);
+}
+.btn-primary:hover:not(:disabled)::after,
+.btn-danger:hover:not(:disabled)::after {
+  animation: shine 900ms var(--ease-out);
+}
+.ripple {
+  position: absolute;
+  z-index: -1;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 9999px;
+  background: currentColor;
+  opacity: 0.35;
+  pointer-events: none;
+  animation: ripple 650ms var(--ease-out) forwards;
+}
+@keyframes shine {
+  to { transform: translateX(120%); }
+}
+@keyframes ripple {
+  to { transform: scale(28); opacity: 0; }
+}
+
+/* 3D tilt toward the pointer (decorative cards only, never forms you type in). */
+.tilt {
+  transform: perspective(1000px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform 500ms var(--ease-out);
+  transform-style: preserve-3d;
+}
+
+/* Gradient text: a slow pan across the palette's accents. */
+.text-gradient {
+  background: linear-gradient(
+    90deg,
+    var(--color-amber-800),
+    var(--color-emerald-700),
+    var(--color-blue-700),
+    var(--color-amber-800)
+  );
+  background-size: 300% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: text-pan 8s linear infinite;
+}
+@keyframes text-pan {
+  to { background-position: 300% 0; }
+}
+
+/* The header's thin aurora line. */
+.aurora-line {
+  position: relative;
+}
+.aurora-line::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--color-amber-400), var(--color-emerald-700), var(--color-blue-700), transparent);
+  background-size: 200% 100%;
+  opacity: 0.7;
+  animation: text-pan 6s linear infinite;
+}
+
+/* The brand mark catches the light every few seconds. */
+.brand-mark {
+  position: relative;
+  overflow: hidden;
+}
+.brand-mark::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 30%, oklch(100% 0 0 / 0.45) 50%, transparent 70%);
+  transform: translateX(-130%);
+  animation: brand-sheen 6s var(--ease-out) infinite;
+}
+@keyframes brand-sheen {
+  0%, 70% { transform: translateX(-130%); }
+  90%, 100% { transform: translateX(130%); }
+}
+
+/* Floating and orbiting decorations for empty states. */
+.float {
+  animation: float 5s ease-in-out infinite;
+}
+@keyframes float {
+  50% { transform: translateY(-8px); }
+}
+.orbit {
+  position: absolute;
+  inset: -14px;
+  border-radius: 9999px;
+  border: 1px dashed color-mix(in oklch, var(--color-zinc-400) 60%, transparent);
+  animation: spin 14s linear infinite;
+}
+.orbit > span {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  top: -4px;
+  left: calc(50% - 4px);
+  background: var(--color-amber-400);
+  box-shadow: 0 0 12px var(--color-amber-400);
+}
+.orbit > span:nth-child(2) {
+  top: auto;
+  bottom: -4px;
+  background: var(--color-emerald-700);
+  box-shadow: 0 0 12px var(--color-emerald-700);
+}
+
+/* The "thinking" orb while an answer is being written. */
+.orb {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: conic-gradient(from var(--angle), var(--color-amber-400), var(--color-emerald-700), var(--color-blue-700), var(--color-amber-400));
+  animation: angle-spin 1.6s linear infinite, orb-breathe 2.4s ease-in-out infinite;
+  box-shadow: 0 0 18px color-mix(in oklch, var(--color-amber-400) 55%, transparent);
+}
+.orb::after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: inherit;
+  background: var(--color-white);
+}
+@keyframes orb-breathe {
+  50% { transform: scale(1.15); }
+}
+
+/* Processing badge: a light sweep across it. */
+.badge-sweep {
+  position: relative;
+  overflow: hidden;
+}
+.badge-sweep::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, oklch(100% 0 0 / 0.35), transparent);
+  transform: translateX(-100%);
+  animation: indeterminate 1.8s ease-in-out infinite;
+}
+
+/* Citation chips glow on hover. */
+.chip-glow:hover {
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--color-amber-300) 45%, transparent), 0 6px 16px -4px color-mix(in oklch, var(--color-amber-400) 60%, transparent);
+}
+
+/* ── The sign-in page's live demo: a 10-second loop of question → answer → verified source. ── */
+.demo {
+  --loop: 10s;
+}
+.demo-q {
+  animation: demo-type var(--loop) steps(40, end) infinite;
+}
+.demo-thinking {
+  animation: demo-thinking var(--loop) ease infinite;
+}
+.demo-a {
+  animation: demo-answer var(--loop) var(--ease-out) infinite;
+}
+.demo-chip {
+  animation: demo-chip var(--loop) var(--ease-out) infinite;
+}
+.demo-source {
+  animation: demo-source var(--loop) var(--ease-out) infinite;
+}
+.demo-mark {
+  background-image: linear-gradient(var(--color-amber-200), var(--color-amber-200));
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  animation: demo-mark var(--loop) ease-out infinite;
+}
+.demo-verified {
+  animation: demo-verified var(--loop) var(--ease-spring) infinite;
+}
+@keyframes demo-type {
+  0% { clip-path: inset(0 100% 0 0); opacity: 1; }
+  22% { clip-path: inset(0 0 0 0); }
+  92% { opacity: 1; }
+  100% { clip-path: inset(0 0 0 0); opacity: 0; }
+}
+@keyframes demo-thinking {
+  0%, 22% { opacity: 0; transform: scale(0.6); }
+  25%, 36% { opacity: 1; transform: scale(1); }
+  39%, 100% { opacity: 0; transform: scale(0.6); }
+}
+@keyframes demo-answer {
+  0%, 37% { opacity: 0; transform: translateY(12px) scale(0.96); filter: blur(4px); }
+  44%, 92% { opacity: 1; transform: none; filter: none; }
+  100% { opacity: 0; }
+}
+@keyframes demo-chip {
+  0%, 46% { transform: scale(1); box-shadow: none; }
+  50% { transform: scale(1.35); box-shadow: 0 0 0 6px color-mix(in oklch, var(--color-amber-300) 50%, transparent); }
+  55%, 100% { transform: scale(1); box-shadow: none; }
+}
+@keyframes demo-source {
+  0%, 52% { opacity: 0; transform: translateX(18px); }
+  58%, 92% { opacity: 1; transform: none; }
+  100% { opacity: 0; }
+}
+@keyframes demo-mark {
+  0%, 58% { background-size: 0% 100%; }
+  70%, 100% { background-size: 100% 100%; }
+}
+@keyframes demo-verified {
+  0%, 70% { opacity: 0; transform: scale(0.5); }
+  76%, 92% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1); }
 }
 
 /* Switching theme: colours cross-fade for a moment instead of snapping. The class is added by
@@ -510,6 +871,11 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-  body::before { animation: none; }
   .btn:hover:not(:disabled), .btn:active:not(:disabled) { transform: none; }
+  .backdrop .blob { translate: none; }
+  .tilt { transform: none; }
+  .ripple { display: none; }
+  /* The demo's keyframes end faded out, so show its finished frame instead of the last keyframe. */
+  .demo * { animation: none !important; }
+  .demo-thinking { display: none; }
 }

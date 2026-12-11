@@ -317,13 +317,13 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
           <SkeletonRows label="Loading documents…" />
         </div>
       ) : docs.length === 0 ? (
-        <p className="enter mt-6 rounded-xl border border-dashed border-zinc-300 bg-white/50 p-6 text-center text-sm text-zinc-500">
+        <p className="enter glow-hover mt-6 rounded-xl border border-dashed border-zinc-300 bg-white/50 p-6 text-center text-sm text-zinc-500">
           No documents yet. Drop files here or use Upload to start asking questions.
         </p>
       ) : (
         <ul className="stagger mt-4 divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white/70 shadow-sm">
           {docs.map((d) => (
-            <li key={d.id} className="row-hover flex items-center justify-between gap-3 px-3 py-2.5">
+            <li key={d.id} className="row-hover spotlight flex items-center justify-between gap-3 px-3 py-2.5">
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium" title={d.name}>
                   {d.name}

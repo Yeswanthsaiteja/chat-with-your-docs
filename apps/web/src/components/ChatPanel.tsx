@@ -104,7 +104,7 @@ export function ChatPanel({ conversationId, documents, onOpenCitation, onChanged
 
   return (
     <section className="flex h-full min-h-0 flex-col">
-      <div className="glass relative z-[5] flex items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3">
+      <div className="glass aurora-line relative z-[5] flex items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3">
         <h2 className="truncate font-medium" title={listTitle ?? detail.conversation.title}>
           {listTitle ?? detail.conversation.title}
         </h2>
@@ -138,13 +138,9 @@ export function ChatPanel({ conversationId, documents, onOpenCitation, onChanged
         {pending && (
           <>
             <UserBubble text={pending.question} />
-            <div className="msg-in inline-flex flex-col gap-2 rounded-2xl border border-zinc-200 bg-white/80 px-4 py-3 shadow-sm">
+            <div className="msg-in glow-border inline-flex flex-col gap-2 rounded-2xl border border-zinc-200 bg-white/80 px-4 py-3 shadow-lg">
               <p className="flex items-center gap-2.5 text-sm text-zinc-600" aria-live="polite">
-                <span className="typing-dots text-zinc-400" aria-hidden>
-                  <span />
-                  <span />
-                  <span />
-                </span>
+                <span className="orb" aria-hidden />
                 <span key={pending.stage ?? "sending"} className="fade-in">
                   {pending.stage ? STAGE_TEXT[pending.stage] : "Sending…"}
                 </span>
@@ -177,6 +173,7 @@ export function ChatPanel({ conversationId, documents, onOpenCitation, onChanged
         </p>
       )}
       <form onSubmit={send} className="glass flex gap-2 border-t border-zinc-200 p-3">
+        <div className="glow-focus flex flex-1 rounded-xl">
         <textarea
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
@@ -192,6 +189,7 @@ export function ChatPanel({ conversationId, documents, onOpenCitation, onChanged
           className="field flex-1 resize-none rounded-xl border border-zinc-300 px-3 py-2 text-sm focus:outline-none"
           aria-label="Question"
         />
+        </div>
         <button
           type="submit"
           disabled={!question.trim() || Boolean(pending)}
@@ -224,9 +222,9 @@ function Message({ m, onOpenCitation }: { m: MessageDto; onOpenCitation: (id: st
   if (m.role === "user") return <UserBubble text={m.content} />;
   let n = 0;
   return (
-    <div className="msg-in max-w-[90%] rounded-2xl rounded-bl-md border border-zinc-200 bg-white/80 px-4 py-3 text-sm leading-relaxed shadow-sm">
+    <div className="msg-in spotlight max-w-[90%] rounded-2xl rounded-bl-md border border-zinc-200 bg-white/80 px-4 py-3 text-sm leading-relaxed shadow-md backdrop-blur">
       {m.claims.length > 0 ? (
-        <ul className="space-y-2">
+        <ul className="stagger space-y-2">
           {m.claims.map((c) => (
             <li key={c.id}>
               {c.text}{" "}
@@ -239,7 +237,7 @@ function Message({ m, onOpenCitation }: { m: MessageDto; onOpenCitation: (id: st
                     onClick={() => onOpenCitation(cit.id)}
                     title={label}
                     aria-label={`Source ${n}: ${label}`}
-                    className={`mx-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded-md px-1 align-text-top text-[11px] font-medium transition-all duration-150 hover:-translate-y-px hover:shadow-md active:scale-95 ${
+                    className={`mx-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded-md px-1 align-text-top text-[11px] font-medium transition-all duration-150 chip-glow hover:-translate-y-0.5 active:scale-95 ${
                       cit.superseded ? "bg-zinc-100 text-zinc-500 line-through hover:bg-zinc-200" : "bg-amber-100 text-amber-900 hover:bg-amber-200"
                     }`}
                   >

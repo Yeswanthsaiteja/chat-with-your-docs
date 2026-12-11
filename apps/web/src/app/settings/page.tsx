@@ -31,31 +31,31 @@ export default function SettingsPage() {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <BrandMark size="sm" />
-          <h1 className="text-2xl font-semibold">Settings</h1>
+          <h1 className="text-3xl font-semibold tracking-tight">Settings</h1>
         </div>
         <Link href="/app" className="group rounded-md px-1.5 py-1 text-sm text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900">
           <span className="inline-block transition-transform duration-200 group-hover:-translate-x-0.5">←</span> Back to documents
         </Link>
       </div>
-      <section className="card space-y-1 p-5">
+      <section className="card spotlight glow-hover space-y-1 p-5">
         <h2 className="font-medium">Account</h2>
         <p className="text-sm text-zinc-600">
           Signed in as <strong className="break-all">{user.email}</strong>
         </p>
       </section>
-      <section className="card space-y-3 p-5">
+      <section className="card spotlight glow-hover space-y-3 p-5">
         <h2 className="font-medium">Appearance</h2>
         <AppearanceSetting />
       </section>
-      <section className="card space-y-3 p-5">
+      <section className="card spotlight glow-hover space-y-3 p-5">
         <h2 className="font-medium">Change password</h2>
         <ChangePasswordForm email={user.email} onChanged={() => setSessionsKey((k) => k + 1)} />
       </section>
-      <section className="card space-y-3 p-5">
+      <section className="card spotlight glow-hover space-y-3 p-5">
         <h2 className="font-medium">Where you&apos;re signed in</h2>
         <ActiveSessions key={sessionsKey} onSignedOut={() => router.replace("/login")} />
       </section>
-      <section className="card space-y-3 border-red-200 p-5">
+      <section className="card spotlight space-y-3 border-red-200 p-5">
         <h2 className="font-medium text-red-700">Delete account</h2>
         <DeleteAccountForm email={user.email} onDeleted={() => router.replace("/signup")} />
       </section>

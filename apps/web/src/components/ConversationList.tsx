@@ -89,7 +89,7 @@ export function ConversationList({ conversations, loading, activeId, onSelect, o
                 <button
                   onClick={() => onSelect(c.id)}
                   onDoubleClick={() => setEditing({ id: c.id, title: c.title })}
-                  className={`flex-1 truncate rounded-md px-2 py-1.5 text-left text-sm transition-all duration-200 ${c.id === activeId ? "bg-white font-medium shadow-sm ring-1 ring-zinc-200" : "hover:bg-zinc-100 active:scale-[0.99]"}`}
+                  className={`flex-1 truncate rounded-md px-2 py-1.5 text-left text-sm transition-all duration-200 ${c.id === activeId ? "bg-white font-medium shadow-md ring-1 ring-zinc-200 border-l-2 border-amber-400" : "hover:translate-x-0.5 hover:bg-zinc-100 active:scale-[0.99]"}`}
                   title={c.title}
                 >
                   {c.title}

@@ -30,7 +30,7 @@ export function StatusBadge({ version }: { version: VersionDto }) {
     version.status === "processing" && p && p.total > 0 ? `Processing · ${p.done}/${p.total} ${p.unit}` : LABELS[version.status];
   return (
     <span
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-current/10 transition-colors duration-300 ${STYLES[version.status]}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-current/10 transition-colors duration-300 ${version.status === "processing" || version.status === "queued" ? "badge-sweep" : ""} ${STYLES[version.status]}`}
       title={version.statusDetail ?? undefined}
       aria-live={version.status === "processing" ? "polite" : undefined}
     >

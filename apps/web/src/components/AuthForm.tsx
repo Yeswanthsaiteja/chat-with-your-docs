@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { errorMessage, postJson } from "@/lib/api";
 import { MatchHint, newPasswordError, PasswordChecklist, PasswordInput } from "./PasswordFields";
+import { AuthHero } from "./AuthHero";
 import { BrandMark, Spinner, SuccessCheck } from "./ui";
 
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
@@ -48,13 +49,15 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-4 py-10">
-      <div className="enter mb-6 flex items-center gap-2.5">
+    <main className="mx-auto grid min-h-dvh max-w-6xl items-center gap-12 px-4 py-10 lg:grid-cols-[1.15fr_1fr] lg:px-10">
+      <AuthHero />
+      <div className="mx-auto w-full max-w-md">
+      <div className="enter mb-6 flex items-center gap-2.5 lg:hidden">
         <BrandMark />
         <span className="text-lg font-semibold tracking-tight">DocChat</span>
       </div>
-      <div className="card enter p-6 sm:p-8">
-      <h1 className="text-2xl font-semibold">{isSignup ? "Create your account" : "Sign in"}</h1>
+      <div className="card glow-border spotlight enter rounded-3xl p-6 shadow-2xl sm:p-8">
+      <h1 className="text-3xl font-semibold tracking-tight">{isSignup ? "Create your account" : "Sign in"}</h1>
       <p className="mt-1 text-sm text-zinc-600">
         {isSignup ? "Your documents are private to your account." : "Welcome back."}
       </p>
@@ -143,6 +146,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           {isSignup ? "Sign in" : "Create an account"}
         </Link>
       </p>
+      </div>
     </main>
   );
 }

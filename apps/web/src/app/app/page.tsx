@@ -104,7 +104,7 @@ export default function AppPage() {
 
   return (
     <div className="flex h-dvh flex-col">
-      <header className="glass relative z-10 flex items-center justify-between gap-2 border-b border-zinc-200 px-3 py-2.5 sm:px-4">
+      <header className="glass aurora-line relative z-10 flex items-center justify-between gap-2 border-b border-zinc-200 px-3 py-2.5 sm:px-4">
         <div className="flex items-center gap-2">
           <button
             onClick={() => setDrawer((d) => !d)}
@@ -170,12 +170,19 @@ export default function AppPage() {
             />
           ) : (
             <div className="stagger flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-              <span className="mb-1 grid h-14 w-14 place-items-center rounded-2xl border border-zinc-200 bg-white text-zinc-500 shadow-sm" aria-hidden>
+              <span className="float relative mb-4 grid h-16 w-16 place-items-center rounded-2xl border border-zinc-200 bg-white text-zinc-600 shadow-lg" aria-hidden>
+                <span className="orbit">
+                  <span />
+                  <span />
+                </span>
                 <svg viewBox="0 0 24 24" className="h-7 w-7" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />
                   <path d="M8.5 11h7M8.5 14h4" />
                 </svg>
               </span>
+              <p className="text-3xl font-semibold tracking-tight">
+                Ask your documents <span className="text-gradient">anything</span>
+              </p>
               <p className="max-w-sm text-sm text-zinc-600">
                 {documents.length === 0
                   ? "Upload a PDF, Word, text or Markdown file, then ask questions about it. Every answer cites the exact passage it came from."
@@ -186,7 +193,7 @@ export default function AppPage() {
                   Upload a document
                 </button>
               )}
-              <button onClick={newConversation} className="btn btn-primary px-4 py-2 text-sm">
+              <button onClick={newConversation} className="btn btn-primary mt-2 px-5 py-2.5 text-sm">
                 Start a conversation
               </button>
             </div>
