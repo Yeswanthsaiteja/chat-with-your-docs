@@ -598,3 +598,18 @@ Settings → Appearance offers System (the default, as before), Light and Dark.
 - With reduce: every animation on `/login`, `/settings` and `/app` lasted ≤ 0.01 ms, the background drift was off, button transitions were 0.01 ms, and the chat scrolled instantly.
 - With no preference: the same pages ran their entrances (420–460 ms) and the 40 s drift, and buttons had their 160 ms transitions.
 
+## D50. A bolder, distinctive interface
+
+The D48 polish was too subtle to notice, so the interface got a stronger identity, still in the same palette and with the same behaviour.
+
+- **Aurora backdrop** (`Backdrop.tsx`): three slow colour fields in the palette's amber, emerald and blue tints, a fading grid that drifts, and film grain (an inline SVG data URI, which `img-src data:` allows). The fields shift slightly with the pointer, for parallax.
+- **Sign-in as a showcase:** a split layout with a 10-second looping demo of the product: the question types itself, a thinking orb appears, the answer arrives, its citation pulses, the source passage highlights, and a "verified" badge pops in. The demo is CSS keyframes only and hidden from screen readers. On narrow screens only the form shows.
+- **Pointer effects** (`Effects.tsx`, one set of delegated listeners): a cursor spotlight on cards, rows and buttons, 3D tilt on decorative cards (never on forms you type into), and click ripples on buttons. Values are written with `style.setProperty`. The CSP's `style-src` restricts style attributes in markup, not CSSOM writes, so this works under the strict policy.
+- **Elsewhere:**
+  - Rotating gradient borders, using `@property --angle`: always on the sign-in card and the pending answer, on hover for settings cards and the empty drop area, and on focus for the question box.
+  - A shine sweep on primary buttons, a sheen on the brand mark, and an aurora line under the headers.
+  - The empty chat has a floating icon with orbiting dots and a gradient headline.
+  - A spinning orb replaces the typing dots while an answer is written, and claims appear one by one.
+  - Badges for documents still processing get a light sweep.
+- **Reduced motion:** everything stops. The pointer script doesn't run, and the demo shows its finished frame (its keyframes end faded out, so it skips them rather than clamping them). This was measured in headless Chrome: with reduce on, no animation on the sign-in page lasts over 0.01 ms and every demo step is visible; with it off, 15 animations run.
+

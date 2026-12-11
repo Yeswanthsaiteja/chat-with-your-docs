@@ -129,7 +129,7 @@ The browser calls the API directly with credentials, rather than through a Next.
 
 **A question:** the question is saved → it is rewritten into a standalone query if the conversation has history → hybrid retrieval → relevance gate → the model returns structured claims → verification → the verified answer is saved and sent.
 
-**Interface:** conversations can be renamed in place (✎ or double-click). Dark mode follows the system setting through one palette remap in `globals.css`, not per-class variants (D42), or a fixed Light or Dark chosen under Settings → Appearance (D49). Glass surfaces, page transitions, staggered entrances and animated loading and success states are plain CSS classes on the same palette, so they respect the strict CSP, reduced motion and reduced transparency (D48).
+**Interface:** conversations can be renamed in place (✎ or double-click). Dark mode follows the system setting through one palette remap in `globals.css`, not per-class variants (D42), or a fixed Light or Dark chosen under Settings → Appearance (D49). Glass surfaces, page transitions, staggered entrances and animated loading and success states are plain CSS classes on the same palette, so they respect the strict CSP, reduced motion and reduced transparency (D48). The sign-in page plays a looping demo of a verified answer, over an animated aurora backdrop with cursor spotlights, glowing borders and ripples (D50).
 
 **Swappable interfaces:** `BlobStore` (local disk now, S3 later), `Embedder`, and `AnswerModel` (the Anthropic SDK in production, a scripted fake in tests).
 
@@ -139,7 +139,7 @@ The browser calls the API directly with credentials, rather than through a Next.
 
 ## Decisions
 
-Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D49). The ones I'd defend hardest:
+Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D50). The ones I'd defend hardest:
 
 1. **The answer is the verified claims** (plan §1, D22). A model's prose can't be checked. A list of quoted claims can, and anything that fails the check simply isn't shown.
 2. **Row-level security as the privacy boundary** (D3). One forgotten `WHERE` in a handler returns nothing instead of someone else's data.

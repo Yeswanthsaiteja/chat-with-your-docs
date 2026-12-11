@@ -140,3 +140,8 @@ A truthful record of places where the AI assistant (Claude Code) was wrong, was 
 - My first reduced-motion probe "proved" less than it seemed. The scripted sign-in was missing the CSRF header (403), so `/settings` and `/app` were only loading screens. It also sampled 60 ms after navigation, before the page had painted. Rerun with the header, sampling two frames after each page's real content appeared: the results are in D49. One sample on `/settings` showed faded elements under reduce, but it didn't reproduce in three fresh loads.
 - The browser pane was hidden during the checks, so its screenshots lagged behind the page; two looked blank mid-load. I confirmed the page state through the DOM instead of trusting those screenshots.
 
+## 2026-12-11: bolder interface; Docker ran out of disk again
+
+- The user found the D48 polish "simple with no animations". Their Mac doesn't have Reduce motion turned on, so the effects did run; they were just too subtle. I should have made them visible enough to notice the first time.
+- My repeated web-image rebuilds (four in one evening) left old images and build cache that filled the disk to 1.4 GB free. Docker Desktop stopped, which took the API down mid-check: the test question failed with "connection interrupted" (`ERR_CONNECTION_REFUSED`). It wasn't the frontend. I checked the sign-in page on a local dev server instead. The pending-answer orb and the claims appearing one by one were not seen in a live answer.
+
