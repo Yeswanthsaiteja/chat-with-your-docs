@@ -441,3 +441,29 @@ The choice is stored per session (`sessions.remember`, migration 0003), so refre
 
 **Tests:** `passwords.test.ts` covers each rule, the email-name rule, the length cap, a legacy account logging in with a weak password, both cookie kinds and their server-side lifetimes, sliding refresh by session kind, and change password (wrong current, weak new, same as old, other sessions revoked, other users untouched).
 
+## D41. "Where you're signed in": a coarse device label, no IP addresses
+
+Settings lists every live session of the account, newest activity first, with a sign-out button for each and one for all the others. Signing out the current session from the list is a normal sign-out.
+
+**What identifies a session:** a label such as "Chrome on macOS", made from the User-Agent at sign-in (`auth/device.ts`, migration 0004, at most 64 characters). Browser and OS family only, with no versions.
+- **Not stored:** the raw User-Agent and the IP address. Both would make the list more precise ("Paris, 2 hours ago"), but they are personal data the app has no other use for, and a full User-Agent is a fingerprint. A coarse label is enough to tell "my phone" from "my laptop".
+- Sessions from before the migration have no label and show as "Unknown device".
+- "Last active" comes from `last_seen_at`, which the sliding refresh updates at most once a minute (or an hour for remembered sessions), so it's approximate. The current browser shows "Active now".
+
+**API:** `GET /auth/sessions`, `DELETE /auth/sessions/:id`, `DELETE /auth/sessions` (all others). Sessions are a tenant table under RLS, and the handlers also filter by `user_id`. Someone else's session id, a random id and a malformed id are all 404. Expired sessions are left out. The token hash never leaves the server.
+
+**Tests:** `sessions.test.ts`: device labels (including Edge and Opera, which also say "Chrome"), listing with the current flag and no extra fields, signing out another browser and the current one, signing out all others, cross-user 404s, expired sessions hidden, the CSRF header required.
+
+## D42. Interface: rename, multi-file upload queue, dark mode
+
+**Rename** uses the existing `PATCH /conversations/:id`. It's inline in the sidebar (✎ or double-click; Enter or leaving the field saves, Escape cancels; an empty or unchanged name cancels). The API bumps `updated_at`, so a renamed conversation moves to the top, as the server would order it on the next load.
+
+**Upload queue:** one pick or drop takes up to 20 files (the API allows 60 uploads an hour per user by default). They are processed **one at a time, in order**, through the same preflight (hash, duplicate, name match) and upload as before, so the server sees nothing new.
+- A file whose name matches an existing document stops at "Needs your answer" (new version / keep both / skip). It doesn't block the files behind it, and when answered it goes back into the queue rather than uploading alongside another file.
+- "New version…" on a document uses the same queue with the answer already given.
+- Rejected: uploading in parallel. Faster for many small files, but it would race the name-match check (two files called `report.pdf` in one drop) and spend the hourly upload limit in a burst.
+
+**Dark mode** follows `prefers-color-scheme`, with no toggle. A toggle needs the choice applied before the first paint, which means an inline script, and the CSP only allows scripts with a nonce. That's doable but not worth it for v1.
+- Instead of a `dark:` variant on every class (about 200 of them), `globals.css` remaps Tailwind's colour variables in dark mode: the zinc scale is mirrored (white becomes the darkest surface, zinc-900 the lightest text) and the pale status tints swap with their dark ends. New components get dark mode by using the light classes. `dark:` classes must not be added on top, as they would be remapped a second time.
+- Checked in the browser: app, source panel highlight (near-white on dark amber), Settings and sign-up, in both schemes.
+
