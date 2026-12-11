@@ -94,3 +94,15 @@ A truthful record of places where the AI assistant (Claude Code) was wrong, was 
 - **What I did wrong:** in milestone (j) I wrote in `DECISIONS.md` (D35) and `eval/README.md` that eval results are committed as they come out, failures included. But `eval/results/` had been in `.gitignore` since the scaffold, so the first report was never committed, and I told the user "the report is in eval/results/" without checking that it was tracked.
 - **How it was caught:** while writing the README in (k), `git check-ignore` showed the report was ignored, contradicting D35.
 - **Fix:** `eval/results/` is no longer ignored and the retrieval-only report is committed. The ignore entry now covers `demo-docs/`, the generated files for `DEMO.md`.
+
+## 2026-12-10: after (k), settings documented in `.env.example` never reached the containers
+
+- **What I did wrong:** `docker-compose.yml` passed only some settings to the API and worker. `LLM_DAILY_TOKEN_BUDGET`, the rate limits and the retrieval settings were documented as configurable, but setting them in `.env` did nothing.
+- **How it was caught:** the user asked how to cap spending on their API credit, and checking the answer against the compose file showed the budget variable was never passed through.
+- **Fix:** compose passes every documented setting, with the same defaults as `config.ts` (an empty string would have become 0, which means "no cap").
+
+## 2026-12-11: conversation timestamps came from two different clocks
+
+- **What I did wrong:** new conversations got `updated_at` from Postgres (`DEFAULT now()`), but later updates used the app's `new Date()`. When the two clocks disagree, the conversation list is ordered wrongly.
+- **How it was caught:** a test that had always passed failed right after Docker Desktop was restarted. It passed again once the clocks agreed, so I reproduced it by faking the app clock one hour ahead rather than calling it a flake.
+- **Fix:** all conversation `updated_at` writes use the database's `now()`, with a regression test.

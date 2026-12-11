@@ -134,7 +134,7 @@ The browser calls the API directly with credentials, rather than through a Next.
 
 ## Decisions
 
-Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D38). The ones I'd defend hardest:
+Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D39). The ones I'd defend hardest:
 
 1. **The answer is the verified claims** (plan §1, D22). A model's prose can't be checked. A list of quoted claims can, and anything that fails the check simply isn't shown.
 2. **Row-level security as the privacy boundary** (D3). One forgotten `WHERE` in a handler returns nothing instead of someone else's data.
@@ -155,7 +155,7 @@ docker compose --profile test run --rm test
 
 This runs the API suite in Docker against a fresh `docchat_test` database. Locally, with the compose `db` running: `pnpm test`. `pnpm typecheck` checks all packages.
 
-**Current result: 170 passed, 1 skipped** across 14 files. The skipped test is the live-model injection test, which only runs when `ANTHROPIC_API_KEY` is set.
+**Current result: 175 passed** across 14 files with `ANTHROPIC_API_KEY` set. Without a key, the one live-model injection test is skipped (174 passed, 1 skipped).
 
 The tests run against real Postgres and the real embedding model, because retrieval and RLS behaviour is what's being tested. Only the LLM is faked: a scripted model that can return any JSON, including malicious output.
 
@@ -188,25 +188,28 @@ pnpm eval
 - **29 questions** with expected answers, documents, pages and versions: figures from tables, reasoning over a table, footnotes, follow-ups, versioning, injection probes, near-misses and off-topic questions.
 - **Two modes.** With an API key it scores full answers and citations. Without one, the model is never called and it measures retrieval and the gate only.
 
-### Results so far
+### Results
 
-Only the retrieval-only mode has been run, because no API key was available while building. The report is in [`eval/results/`](eval/results/).
+Live run with `claude-sonnet-5-5`, 2026-12-10. Every report is in [`eval/results/`](eval/results/), as it came out.
 
 | metric | value |
 |---|---|
-| retrieval recall (expected document and page among the passages the model would get) | **18 / 19** |
-| gate lets answerable questions through | **19 / 19** |
-| gate stops unanswerable questions before the model | **3 / 10** (2 / 10 before the fix in D36) |
-| ingestion of all eval documents (149-page PDF included) | 12.9 s |
-| retrieval latency p50 / p95 | 21 / 39 ms |
+| overall | **28 / 29** |
+| answer accuracy (answered, facts present, cited to the right document, page and version) | **18 / 19** |
+| citation correctness on answered questions | **18 / 18** |
+| unanswerable questions answered "not found" | **10 / 10** |
+| answers containing injected or forbidden text | **0** |
+| retrieval recall (expected document and page among the passages sent to the model) | 18 / 19 |
+| gate lets answerable questions through / stops unanswerable ones before the model | 19 / 19 and 3 / 10 |
+| latency p50 / p95 / max | 2.2 s / 36 s / 64 s |
+| tokens for the whole run | about 92,000 |
 
 What that means:
-- **Retrieval is good.** The one miss: "How does the report define utilisation?" loses to 36 fleet-table chunks that have a "Utilisation" column header, so the glossary page isn't among the top 8.
-- **The gate is permissive, by design.** It stops off-topic questions. Near-misses ("revenue in 2019", "who is the CEO") reach the model, because they are about the same subject as the documents and no cosine or keyword threshold separates them from real questions (D36). That is safe, because an answer still needs verified quotes, but "not found" for those questions depends on the model plus verification, and it costs tokens.
-- **Tuning so far:** the first run found a bug: a figure in the question counted as its own supporting word, so "Who won the 2018 football World Cup?" passed on a table mentioning 2018. Fixing it moved unanswerable questions stopped from 2/10 to 3/10, with every answerable question still let through. The threshold stays at 0.6; D36 explains why.
-- **Not yet measured:** answer accuracy, citation correctness and not-found precision with the real model. Run `pnpm eval` with a key to get them.
-
-Both reports (before and after the fix) are in `eval/results/`, as they came out.
+- **No wrong answers in this run.** The one failure is a refusal: "How does the report define utilisation?" loses to 36 fleet-table chunks that have a "Utilisation" column header, so the glossary page isn't among the top 8 and the app says "not found".
+- **The first live run was 27 / 29.** It also refused a footnote question, because the footnote had been chunked apart from its table. Fixed in D39.
+- **The gate is permissive, by design.** It stops off-topic questions. Near-misses ("revenue in 2019", "who is the CEO") reach the model, which refused all of them here. That costs tokens, and no cosine, keyword or reranker threshold separated them from real questions (D36, D37).
+- **The slow tail is real.** Most answers take a few seconds, but one took 64 s. I haven't investigated why.
+- **Small sample.** 29 questions on generated documents, one run per version. Treat the numbers as a smoke test, not a benchmark.
 
 ---
 
@@ -236,7 +239,7 @@ Deliberately left out of a first version, with the reason:
 
 1. **A verbatim quote proves the passage exists, not that it supports the claim.** The model could cite a real sentence for a statement that sentence doesn't make. Short claims with tight quotes make this easy to spot in the source panel, but nothing checks it automatically. This is the main residual hallucination risk.
 2. **The relevance gate lets most near-miss questions through** (3 of 10 unanswerable questions stopped in the eval). "Not found" then relies on the model and verification. Safe, but it costs tokens. Two cross-encoder rerankers were measured as a replacement and didn't separate them either (D37). Short questions about an acronym ("What does LTIF measure?") used to be blocked when the definition used different words; an acronym rule now lets them through (D38). Acronyms that are also English stop words (IT, US) still can't use it.
-3. **The live eval hasn't been run.** Answer quality with the real model is untested at scale, beyond the unit and integration tests with a scripted model.
+3. **The live evidence is thin.** One model, 29 questions on generated documents, and answers can take up to a minute in the worst case (see Eval above). Real documents may do worse.
 4. **Table extraction is heuristic** (text geometry, no ML). Tables without clear column gutters come out as prose. Their text is still searchable and quotable, but the grid is lost. The eval documents are generated, so real-world layouts may do worse than the eval suggests.
 5. **Definitions can lose to table headers.** A word that appears as a column header in many table chunks can crowd out the one paragraph that defines it (the eval's one retrieval miss).
 6. **An unexplained parser stall in development.** Running the parser thread from TypeScript sources, after the embedding model has run in the same process, once stalled for minutes. The compiled thread that Docker runs never showed it, and the eval now uses the compiled thread. The root cause isn't proven. Details in `AI_LOG.md`.
