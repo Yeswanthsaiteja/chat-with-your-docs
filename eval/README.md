@@ -46,7 +46,8 @@ They cover:
   - at least one citation to the expected document, **page** and **version**;
   - no forbidden or injected text.
 
-  It also reports answer accuracy, citation correctness, not-found precision and recall, tokens and latency.
+  It also reports answer accuracy, citation correctness, not-found precision and recall, tokens and latency, and how many claims the support check (D43) removed, per question and in total. `SUPPORT_CHECK=off` runs it without the check, for comparison.
+  `EVAL_SHOW_UNSUPPORTED=1` prints every claim the support check rejects, with its quotes. That's how the tuning problems in D43 were found. Only use it here: the eval documents are generated, and the app itself never logs claim or quote text.
 - **retrieval-only** (no key: the model is never called) scores what can be measured without a model:
   - whether the expected document and page were among the passages the model *would* have received;
   - whether the relevance gate let answerable questions through and stopped unanswerable ones.

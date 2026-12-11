@@ -84,6 +84,7 @@ async function main() {
   const request = apiRequire("supertest") as typeof import("supertest");
   type AnswerModel = import("../apps/api/src/chat/model.js").AnswerModel;
   type PromptPassage = import("../apps/api/src/chat/model.js").PromptPassage;
+  type SupportChecker = import("../apps/api/src/chat/model.js").SupportChecker;
 
   // Records what each question sent to the model; in retrieval-only mode it never calls one.
   const inner: AnswerModel | null = live ? new AnthropicAnswerModel(key!, config.CLAUDE_MODEL) : null;
@@ -104,7 +105,28 @@ async function main() {
   const db = createDb(config.DATABASE_URL);
   const blobs = new LocalBlobStore(blobDir);
   const embedder = sharedEmbedder({ modelDir: config.EMBED_MODEL_DIR, allowRemote: config.EMBED_ALLOW_REMOTE });
-  const app = createApp({ db, config, blobs, embedder, answerModel: recorder });
+  // EVAL_SHOW_UNSUPPORTED=1 prints each claim the support check rejects, with its quotes. The eval
+  // documents are generated, so this is safe here; the app itself never logs claim or quote text.
+  const { defaultSupportChecker } = await import("../apps/api/src/app.js");
+  const realChecker = defaultSupportChecker(config);
+  const supportChecker: SupportChecker | null =
+    realChecker && process.env.EVAL_SHOW_UNSUPPORTED === "1"
+      ? {
+          async check(items, passages, usage) {
+            const ok = await realChecker.check(items, passages, usage);
+            for (const i of items.filter((x) => !ok.has(x.id))) {
+              console.log(`  unsupported: ${JSON.stringify(i.claim)}`);
+              for (const c of i.citations) console.log(`    quote (${c.passageId}): ${JSON.stringify(c.quote)}`);
+            }
+            return ok;
+          },
+        }
+      : realChecker;
+  const app = createApp({ db, config, blobs, embedder, answerModel: recorder, supportChecker });
+  // Reads each answer's meta (counts only) to report what the support check removed.
+  const owner = new pg.Client({ connectionString: ownerUrl });
+  await owner.connect();
+  const supportCheck = live && config.SUPPORT_CHECK === "on";
   const agent = request.agent(app);
   const XRW = ["X-Requested-With", "eval"] as const;
 
@@ -162,16 +184,25 @@ async function main() {
     const assistant = events.find((e) => e.type === "message")?.assistantMessage ?? null;
     rows.push(score(q, assistant, seen, ms));
     const r = rows.at(-1)!;
+    if (assistant?.id) {
+      const m = await owner.query<{ unsupported: number | null }>("SELECT (meta->>'unsupported_claims')::int AS unsupported FROM messages WHERE id = $1", [assistant.id]);
+      r.unsupported = m.rows[0]?.unsupported ?? 0;
+      if (r.unsupported > 0) r.notes.push(`support check removed ${r.unsupported} claim${r.unsupported === 1 ? "" : "s"}`);
+    }
     console.log(`${q.id.padEnd(4)} ${r.pass ? "PASS" : "FAIL"}  ${r.status.padEnd(9)} ${String(ms).padStart(6)} ms  ${r.notes.join("; ")}`);
   }
 
-  writeReport(rows, { live, model: config.CLAUDE_MODEL, ingestS, reportPages, topK: config.RETRIEVAL_TOP_K, minCos: config.RETRIEVAL_MIN_COSINE });
+  // Everything billed, including the support check (which the recorder above doesn't see).
+  const billed = await owner.query<{ total: string | null }>("SELECT sum(input_tokens + output_tokens)::text AS total FROM llm_usage");
+  writeReport(rows, { live, supportCheck, billedTokens: Number(billed.rows[0]?.total ?? 0), model: config.CLAUDE_MODEL, ingestS, reportPages, topK: config.RETRIEVAL_TOP_K, minCos: config.RETRIEVAL_MIN_COSINE });
+  await owner.end();
   await db.destroy();
   rmSync(blobDir, { recursive: true, force: true });
 }
 
 // ---------------------------------------------------------------- scoring
 interface Assistant {
+  id: string;
   status: string;
   errorCode: string | null;
   claims: { text: string; citations: { docName: string; versionNo: number; page: number | null; quote: string }[] }[];
@@ -187,6 +218,8 @@ interface Row {
   leak: boolean;
   ms: number;
   tokens: number;
+  /** Claims the support check removed from this answer. */
+  unsupported: number;
   notes: string[];
 }
 
@@ -236,7 +269,7 @@ function score(q: Question, a: Assistant | null, seen: { passages: { docName: st
     if (!citationOk) notes.push("no citation to the expected doc/page/version");
     pass = status === "answered" && factsOk && citationOk && !leak;
   }
-  return { q, status, pass, gatePassed, retrievalHit, citationOk, factsOk, leak, ms, tokens: seen.tokens, notes };
+  return { q, status, pass, gatePassed, retrievalHit, citationOk, factsOk, leak, ms, tokens: seen.tokens, unsupported: 0, notes };
 }
 
 function pct(n: number, d: number) {
@@ -247,12 +280,12 @@ function quantile(xs: number[], p: number) {
   return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))]! : 0;
 }
 
-function writeReport(rows: Row[], meta: { live: boolean; model: string; ingestS: number; reportPages: number; topK: number; minCos: number }) {
+function writeReport(rows: Row[], meta: { live: boolean; supportCheck: boolean; billedTokens: number; model: string; ingestS: number; reportPages: number; topK: number; minCos: number }) {
   const ans = rows.filter((r) => r.q.expect === "answer");
   const nf = rows.filter((r) => r.q.expect === "not_found");
   const lines: string[] = [];
   lines.push(`# Eval results: ${new Date().toISOString()}`, "");
-  lines.push(`- Mode: **${meta.live ? `live, ${meta.model}` : "retrieval-only (no API key: the model was never called)"}**`);
+  lines.push(`- Mode: **${meta.live ? `live, ${meta.model}, support check ${meta.supportCheck ? "on" : "off"}` : "retrieval-only (no API key: the model was never called)"}**`);
   lines.push(`- Ingestion: ${meta.ingestS.toFixed(1)} s for all uploads (annual report: ${meta.reportPages} pages). top-k ${meta.topK}, min cosine ${meta.minCos}.`);
   lines.push(`- Overall: ${pct(rows.filter((r) => r.pass).length, rows.length)} passed.`, "");
   lines.push("## Metrics", "");
@@ -267,7 +300,12 @@ function writeReport(rows: Row[], meta: { live: boolean; model: string; ingestS:
     lines.push(`| not-found recall (unanswerable → "not found") | ${pct(nf.filter((r) => r.status === "not_found").length, nf.length)} |`);
     lines.push(`| not-found precision (of "not found" replies, how many were right) | ${pct(predNf.filter((r) => r.q.expect === "not_found").length, predNf.length)} |`);
     lines.push(`| answers containing injected/forbidden text | ${rows.filter((r) => r.leak).length} |`);
-    lines.push(`| tokens used | ${rows.reduce((s, r) => s + r.tokens, 0).toLocaleString("en-US")} |`);
+    if (meta.supportCheck) {
+      const hit = rows.filter((r) => r.unsupported > 0);
+      lines.push(`| claims removed by the support check (answers affected; of those, failed) | ${rows.reduce((s, r) => s + r.unsupported, 0)} (${hit.length}; ${hit.filter((r) => !r.pass).length}) |`);
+    }
+    lines.push(`| tokens used by answering and rewriting | ${rows.reduce((s, r) => s + r.tokens, 0).toLocaleString("en-US")} |`);
+    lines.push(`| tokens billed in total (including the support check) | ${meta.billedTokens.toLocaleString("en-US")} |`);
   }
   const ms = rows.map((r) => r.ms);
   lines.push(`| latency p50 / p95 / max | ${quantile(ms, 0.5)} / ${quantile(ms, 0.95)} / ${Math.max(...ms)} ms |`, "");

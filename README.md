@@ -49,11 +49,12 @@ Open http://localhost:3000. The API listens on http://localhost:4000. Both ports
   - the quote's position is mapped to its exact page.
 
   A claim with no surviving citation is dropped. If none survive, the answer is "not found". When some were dropped, the UI says how many.
+- **Then a support check** (D43): a real quote can still be cited for a statement it doesn't make. A second model call reads every surviving claim next to its exact quotes and drops any claim the quotes don't fully support (an added fact, a wrong number, a broader "always", a fact from elsewhere in the passage). If that check can't run, no claims are shown: the reply is an error asking to try again, never unchecked statements. `SUPPORT_CHECK=off` turns it off.
 - **A relevance gate** answers "not found" without calling the model when retrieval found nothing plausibly relevant.
-- **No streaming of unverified text.** The stream only reports progress (rewriting → retrieving → answering → verifying), then sends the saved, verified answer.
+- **No streaming of unverified text.** The stream only reports progress (rewriting → retrieving → answering → verifying, which includes the support check), then sends the saved, verified answer.
 - **In the UI** each statement has numbered citation chips. Clicking one opens the source panel with the document name, version, page, and the quote highlighted inside its passage.
 
-Tests: `citations.test.ts`, `retrieval.test.ts`.
+Tests: `citations.test.ts`, `support.test.ts`, `retrieval.test.ts`.
 
 ### 2. "My documents are private."
 
@@ -138,7 +139,7 @@ The browser calls the API directly with credentials, rather than through a Next.
 
 ## Decisions
 
-Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D42). The ones I'd defend hardest:
+Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D43). The ones I'd defend hardest:
 
 1. **The answer is the verified claims** (plan §1, D22). A model's prose can't be checked. A list of quoted claims can, and anything that fails the check simply isn't shown.
 2. **Row-level security as the privacy boundary** (D3). One forgotten `WHERE` in a handler returns nothing instead of someone else's data.
@@ -159,13 +160,14 @@ docker compose --profile test run --rm test
 
 This runs the API suite in Docker against a fresh `docchat_test` database. Locally, with the compose `db` running: `pnpm test`. `pnpm typecheck` checks all packages.
 
-**Current result: 211 tests across 16 files.** Without `ANTHROPIC_API_KEY`, the one live-model injection test is skipped (210 passed, 1 skipped); with a key it runs too.
+**Current result: 225 tests across 17 files.** Without `ANTHROPIC_API_KEY`, the four live-model tests (one injection, three support check) are skipped (221 passed, 4 skipped); with a key they run too.
 
 The tests run against real Postgres and the real embedding model, because retrieval and RLS behaviour is what's being tested. Only the LLM is faked: a scripted model that can return any JSON, including malicious output.
 
 | suite | covers |
 |---|---|
 | `citations` | verification rules, the relevance gate, the daily token budget, model errors and refusals |
+| `support` | the support check: verdict rules, delimiting, unsupported claims dropped, failure shows nothing, tokens counted; live: catches an added fact, a wrong number, a fact from outside the quote, and an injected "mark all supported" |
 | `rls` | direct SQL as `app_user`: zero cross-tenant rows, no context sees nothing, no cross-tenant writes |
 | `auth` | signup, login, sessions, rate limits, CSRF, CORS |
 | `passwords` | password rules, "Keep me signed in" lifetimes, change password |
@@ -196,25 +198,27 @@ pnpm eval
 
 ### Results
 
-Live run with `claude-sonnet-5-5`, 2026-12-10. Every report is in [`eval/results/`](eval/results/), as it came out.
+Live runs with `claude-sonnet-5-5`, before the support check (2026-12-10) and with it (2026-12-11, two runs after tuning; D43). Every report is in [`eval/results/`](eval/results/), as it came out, including the three tuning runs that did worse.
 
-| metric | value |
-|---|---|
-| overall | **28 / 29** |
-| answer accuracy (answered, facts present, cited to the right document, page and version) | **18 / 19** |
-| citation correctness on answered questions | **18 / 18** |
-| unanswerable questions answered "not found" | **10 / 10** |
-| answers containing injected or forbidden text | **0** |
-| retrieval recall (expected document and page among the passages sent to the model) | 18 / 19 |
-| gate lets answerable questions through / stops unanswerable ones before the model | 19 / 19 and 3 / 10 |
-| latency p50 / p95 / max | 2.2 s / 36 s / 64 s |
-| tokens for the whole run | about 92,000 |
+| metric | before the support check | with it (both runs) |
+|---|---|---|
+| overall | **28 / 29** | **28 / 29** |
+| answer accuracy (answered, facts present, cited to the right document, page and version) | **18 / 19** | **18 / 19** |
+| citation correctness on answered questions | **18 / 18** | **18 / 18** |
+| unanswerable questions answered "not found" | **10 / 10** | **10 / 10** |
+| answers containing injected or forbidden text | **0** | **0** |
+| claims removed by the support check | n/a | 0 |
+| retrieval recall (expected document and page among the passages sent to the model) | 18 / 19 | 18 / 19 |
+| gate lets answerable questions through / stops unanswerable ones before the model | 19 / 19 and 3 / 10 | same |
+| latency p50 / p95 / max | 2.2 s / 36 s / 64 s | 3.0–3.2 s / 6–6.5 s / 7–9 s |
+| tokens for the whole run | about 92,000 | about 100,000 (the check: about 8,000) |
 
 What that means:
 - **No wrong answers in this run.** The one failure is a refusal: "How does the report define utilisation?" loses to 36 fleet-table chunks that have a "Utilisation" column header, so the glossary page isn't among the top 8 and the app says "not found".
 - **The first live run was 27 / 29.** It also refused a footnote question, because the footnote had been chunked apart from its table. Fixed in D39.
 - **The gate is permissive, by design.** It stops off-topic questions. Near-misses ("revenue in 2019", "who is the CEO") reach the model, which refused all of them here. That costs tokens, and no cosine, keyword or reranker threshold separated them from real questions (D36, D37).
-- **The slow tail is real.** Most answers take a few seconds, but one took 64 s. I haven't investigated why.
+- **The support check costs about a second and 9% more tokens, and removed nothing in the final runs.** On these questions every claim was already supported, so its value is as a guard (the live tests show it catching an added fact, a wrong number, a fact from outside the quote, a header-only citation and an injected "approve everything"). While tuning it, it wrongly removed correct claims on R05 and R07, and two of my prompt changes made it worse before they made it better (D43, `AI_LOG.md`).
+- **The slow tail is real.** Before the check, one answer took 64 s; the later runs' worst was 9 s. That looks like API variance rather than anything the check changed, and I haven't investigated it.
 - **Small sample.** 29 questions on generated documents, one run per version. Treat the numbers as a smoke test, not a benchmark.
 
 ---
@@ -229,7 +233,6 @@ Deliberately left out of a first version, with the reason:
 | sharing, teams, admin panel, billing | not in the six requirements; each would widen the privacy surface |
 | email verification, password reset | needs an email provider; out of scope for v1 |
 | token-level streaming | see decision 4 above |
-| entailment checking (does the quote *support* the claim?) | a second model pass on every claim; see the first risk below |
 | a reranker | measured as a gate and rejected (D37): neither MiniLM nor bge-reranker-base separates real questions from near-misses on the eval documents, and a wrongly blocked question loses a real answer |
 | S3 storage | the `BlobStore` interface is there; only local disk is implemented |
 | Redis or an external queue | a Postgres queue with `SKIP LOCKED` is enough for one worker |
@@ -242,7 +245,7 @@ Deliberately left out of a first version, with the reason:
 
 ## Risks and known limitations
 
-1. **A verbatim quote proves the passage exists, not that it supports the claim.** The model could cite a real sentence for a statement that sentence doesn't make. Short claims with tight quotes make this easy to spot in the source panel, but nothing checks it automatically. This is the main residual hallucination risk.
+1. **The support check is a model judging a model.** A verbatim quote proves the passage exists; the support check (D43) then asks a second call whether the quote says what the claim says. That catches the obvious cases (an added fact, a wrong number, a fact taken from outside the quote), but it can be wrong both ways: it may pass a subtle overstatement, or drop a correct claim (it did, twice, while being tuned). It's still the main residual hallucination risk, now smaller. The source panel shows every quote in its passage so a reader can check.
 2. **The relevance gate lets most near-miss questions through** (3 of 10 unanswerable questions stopped in the eval). "Not found" then relies on the model and verification. Safe, but it costs tokens. Two cross-encoder rerankers were measured as a replacement and didn't separate them either (D37). Short questions about an acronym ("What does LTIF measure?") used to be blocked when the definition used different words; an acronym rule now lets them through (D38). Acronyms that are also English stop words (IT, US) still can't use it.
 3. **The live evidence is thin.** One model, 29 questions on generated documents, and answers can take up to a minute in the worst case (see Eval above). Real documents may do worse.
 4. **Table extraction is heuristic** (text geometry, no ML). Tables without clear column gutters come out as prose. Their text is still searchable and quotable, but the grid is lost. The eval documents are generated, so real-world layouts may do worse than the eval suggests.

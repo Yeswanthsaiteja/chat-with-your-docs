@@ -112,3 +112,13 @@ A truthful record of places where the AI assistant (Claude Code) was wrong, was 
 - **What I did wrong:** the new strength bar set its width with a `style` attribute. The app's CSP allows styles only with a nonce, so the browser blocked it and the bar never filled. The tests and the typecheck couldn't catch it; I hadn't opened the page in a browser before calling the feature done. The checklist also showed "Not a common password" as met on an empty field.
 - **How it was caught:** the first browser check of sign-up showed a CSP violation in the console.
 - **Fix:** the bar uses fixed Tailwind width classes (`w-0` to `w-full`), and every checklist item stays unmet until something is typed.
+
+## 2026-12-11: support check (D43), two prompt changes made results worse before they helped
+
+- **What I did wrong:**
+  - My first checker prompt said "when in doubt, answer not supported". That made it drop correct claims: R05's comparison, and later R07's footnote restatement.
+  - My fix for R05 told the answering model to quote "from its header row through the last row" for tables. I worded it so it read as applying to every table claim, not just comparisons. The model then cited only the header row for single values, and R03/R04 lost their answers.
+  - The eval went from 28/29 to 27/29, then to 26/29, before I looked at what was being rejected.
+- **How it was caught:** the eval's new per-question "support check removed N claims" note. Then a debug flag (`EVAL_SHOW_UNSUPPORTED=1`) printed the rejected claims and quotes, which showed the header-only citation and the footnote.
+- **Fix:** separate instructions for single values (the row, plus the header as its own citation) and comparisons (the whole table); the checker may read a footnote with its table and accepts plain restatements; "when in doubt" removed. Back to 28/29 in two runs, nothing removed. Both cases are now live tests. All five runs are committed, including the worse ones.
+
