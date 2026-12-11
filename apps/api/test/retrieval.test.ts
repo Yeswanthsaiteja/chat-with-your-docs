@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { withUser, type Db } from "../src/db/client.js";
 import { createIngestProcessor } from "../src/ingest/processor.js";
 import { runOneJob } from "../src/jobs/runner.js";
-import { acronyms, exactTokens, orQueryText, retrieve, tableHeader, wordsOutsideCodes, type RetrievalOptions } from "../src/retrieval/search.js";
+import { acronyms, definitionPattern, definitionTerm, exactTokens, orQueryText, retrieve, tableHeader, wordsOutsideCodes, type RetrievalOptions } from "../src/retrieval/search.js";
 import { LocalBlobStore } from "../src/storage/blobStore.js";
 import { makeLongTablePdf, makeReportPdf } from "./fixtures.js";
 import { appDb, makeApp, ownerDb, signUp, tempBlobDir, testConfig, testEmbedder, upload, type TestUser } from "./helpers.js";
@@ -180,3 +180,93 @@ describe("query sanitising", () => {
     expect(acronyms("What was Q4 revenue for SKU-0137 in Bergen? I ask.")).toBe("");
   });
 });
+
+// D44: a definition question must reach the line that defines the term, even when dozens of
+// table chunks name the term in a column header (the eval's R11 miss).
+const FLEET_MD = [
+  "# Fleet review",
+  ...Array.from({ length: 30 }, (_, i) =>
+    `## Region ${i + 1} fleet\n\n| Vessel | Built | Utilisation |\n| --- | --- | --- |\n| Vessel ${i + 1}A | 2010 | ${60 + i}% |\n| Vessel ${i + 1}B | 2012 | ${61 + i}% |`,
+  ),
+  "## Glossary",
+  "Day rate: the daily fee a customer pays to charter a vessel.",
+  "Utilisation: the share of calendar days in the year on which a vessel was on hire to a customer.",
+  "Off-hire: a day on which a vessel earns no charter income.",
+].join("\n\n");
+
+describe("definition questions", () => {
+  let db: Db;
+  let owner: Db;
+  let blobDir: string;
+  let carol: TestUser;
+  const embedder = testEmbedder();
+  const search = (q: string) => withUser(db, carol.id, (tx) => retrieve(tx, carol.id, q, embedder, OPTS));
+
+  beforeAll(async () => {
+    db = appDb();
+    owner = ownerDb();
+    blobDir = await tempBlobDir();
+    const app = makeApp(db, { BLOB_DIR: blobDir });
+    carol = await signUp(app);
+    await upload(carol, "fleet.md", FLEET_MD);
+    const deps = { db, blobs: new LocalBlobStore(blobDir), config: testConfig({ BLOB_DIR: blobDir }), processor: createIngestProcessor({ embedder }), workerId: "t" };
+    while (await runOneJob(deps));
+  }, 120_000);
+  afterAll(async () => {
+    await db.destroy();
+    await owner.destroy();
+    await rm(blobDir, { recursive: true, force: true });
+  });
+
+  it.each(["How does the fleet review define utilisation?", "What does utilisation mean?", "What is utilisation?", "Definition of utilisation"])(
+    "pins the defining line first for: %s",
+    async (q) => {
+      const r = await search(q);
+      expect(r.gate.passed).toBe(true);
+      expect(r.chunks[0]!.definition).toBe(true);
+      expect(r.chunks[0]!.content).toContain("Utilisation: the share of calendar days");
+      expect(r.chunks.filter((c) => c.definition).length).toBeLessThanOrEqual(2);
+    },
+  );
+
+  it("leaves ordinary questions alone, even ones that mention the term", async () => {
+    const r = await search("Which vessel in region 7 had the highest utilisation?");
+    expect(r.chunks.some((c) => c.definition)).toBe(false);
+  });
+
+  it("only pins a chunk that defines the term, not one that merely names it", async () => {
+    const r = await search("What is a charter?");
+    expect(r.chunks.some((c) => c.definition)).toBe(false);
+  });
+});
+
+describe("definition question parsing", () => {
+  it("finds the term in definition phrasings", () => {
+    expect(definitionTerm("How does the annual report define utilisation?")).toBe("utilisation");
+    expect(definitionTerm("What does LTIF stand for?")).toBe("LTIF");
+    expect(definitionTerm("What does 'off-hire' mean?")).toBe("off-hire");
+    expect(definitionTerm("What is meant by day rate?")).toBe("day rate");
+    expect(definitionTerm("What counts as an off-hire day?")).toBe("off-hire day");
+    expect(definitionTerm("What is a day rate?")).toBe("day rate");
+    expect(definitionTerm("What is EBITDA?")).toBe("EBITDA");
+    expect(definitionTerm("definition of the term core hours")).toBe("core hours");
+  });
+
+  it("ignores ordinary questions", () => {
+    for (const q of [
+      "What is the Pro plan price?",
+      "What is your refund policy?",
+      "What was group revenue in 2025?",
+      "How many employees did the group have?",
+      "What is the gross tonnage of the vessel Nordkapp Meridian?",
+      "Which region had the highest Q4 revenue?",
+    ]) expect(definitionTerm(q), q).toBeNull();
+  });
+
+  it("escapes the term, so the pattern's shape can't be changed by the question", () => {
+    const p = definitionPattern("a.b|c (x)");
+    expect(p).toContain("a\\.b\\|c\\s+\\(x\\)");
+    expect(new RegExp(p.replace(/\\n/g, "\n"), "i").test("Note.\nA.b|c (x): something")).toBe(true);
+  });
+});
+

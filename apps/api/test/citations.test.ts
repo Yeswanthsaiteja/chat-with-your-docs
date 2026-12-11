@@ -20,7 +20,7 @@ import { HANDBOOK_MD } from "./retrieval-fixtures.js";
 const chunk = (content: string, extra: Partial<RetrievedChunk> = {}): RetrievedChunk => ({
   id: "c1", versionId: "v1", documentId: "d1", docName: "doc.pdf", versionNo: 1, ordinal: 0, kind: "text",
   headingPath: null, pageStart: 1, pageEnd: 1, pageSpans: null, content, cosine: 0.9, vecRank: 1, lexRank: 1,
-  score: 1, stitched: false, ...extra,
+  score: 1, stitched: false, definition: false, ...extra,
 });
 const one = (quote: string, passage = "P1") => ({ status: "answered" as const, claims: [{ text: "A claim.", citations: [{ passage_id: passage, quote }] }] });
 

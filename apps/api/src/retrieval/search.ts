@@ -24,6 +24,8 @@ export interface RetrievedChunk {
   score: number;
   /** Added because it continues a retrieved table, not because it matched. */
   stitched: boolean;
+  /** Pinned because it defines the term a definition question asks about (D44). */
+  definition: boolean;
 }
 
 export type GateReason = "vector" | "lexical_all_terms" | "lexical_codes" | "lexical_acronyms" | null;
@@ -82,6 +84,47 @@ export function acronyms(q: string): string {
 }
 
 /**
+ * The term a definition question asks about, or null. Only clear definition phrasings count
+ * ("How does the report define X?", "What does X mean?", "definition of X", "What is a X?"),
+ * so ordinary questions never take the definition path. "What is the revenue?" is not one:
+ * "what is" only counts with no article or with a/an, and for a term of at most three words.
+ */
+export function definitionTerm(q: string): string | null {
+  const s = q.normalize("NFKC").trim().replace(/[?.!\s]+$/u, "");
+  const term = String.raw`["“'‘]?([\p{L}\p{N}][\p{L}\p{N}'’\- ]{0,40}?)["”'’]?`;
+  const patterns = [
+    new RegExp(String.raw`\bdefin(?:e|es|ed|ition of|ition for)\s+(?:the\s+)?(?:terms?\s+)?${term}$`, "iu"),
+    new RegExp(String.raw`\bwhat\s+(?:does|do)\s+(?:the\s+term\s+)?${term}\s+(?:mean|stand for|refer to)\b`, "iu"),
+    new RegExp(String.raw`\b(?:what is meant by|meaning of|what counts as)\s+(?:an?\s+|the\s+)?${term}$`, "iu"),
+    new RegExp(String.raw`^what\s+(?:is|are)\s+(?:an?\s+)?${term}$`, "iu"),
+  ];
+  for (const re of patterns) {
+    const m = re.exec(s);
+    const t = m?.[1]?.trim();
+    if (!t) continue;
+    const words = t.split(/\s+/);
+    if (words.length > 4) continue;
+    // "What is the ..." / "What is your ..." are ordinary questions, not definitions.
+    if (re === patterns[3] && (words.length > 3 || /^(the|your|our|my|their|this|that|it)$/i.test(words[0]!))) continue;
+    return t;
+  }
+  return null;
+}
+
+/**
+ * A POSIX regex (for Postgres `~*`) matching a sentence or line that defines `term`:
+ * "Utilisation: the share…", "Day rate means…", "LTIF is defined as…", "Off-hire refers to…".
+ * The term is escaped, so the pattern's shape is fixed whatever the question says.
+ */
+export function definitionPattern(term: string): string {
+  const esc = term
+    .split(/\s+/)
+    .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("\\s+");
+  return String.raw`(^|\n|[.!?]\s+)[*_"“]*` + esc + String.raw`[*_"”]*\s*(:|—|–| - |\s(means|is defined as|refers to|is the|are the)\s)`;
+}
+
+/**
  * The OR query over the question's words that are not part of a figure or code. The
  * "every code matches" gate rule needs one of THESE words to match too: otherwise
  * "Who won the 2018 World Cup?" passed on any document that mentions 2018, because
@@ -122,6 +165,8 @@ export async function retrieve(
   const codes = exactTokens(query);
   const otherText = wordsOutsideCodes(query);
   const acronymText = acronyms(query);
+  const defTerm = definitionTerm(query);
+  const defPattern = defTerm ? definitionPattern(defTerm) : null;
   const docFilter = opts.documentIds ? sql`and v.document_id = any(${opts.documentIds}::uuid[])` : sql``;
 
   // Filtered HNSW: keep scanning the graph until enough rows pass the filter.
@@ -134,6 +179,7 @@ export async function retrieve(
     vec_rank: number | null;
     lex_rank: number | null;
     score: number;
+    definition: boolean;
     max_cosine: number | null;
     any_all_terms: boolean;
     any_all_codes: boolean;
@@ -157,7 +203,8 @@ export async function retrieve(
              plainto_tsquery('english', ${query}) as all_en,
              -- Empty when the question has no words besides its codes (or only stop words): numnode = 0.
              to_tsquery('english', ${otherText}) as other_en,
-             plainto_tsquery('english', ${acronymText}) as acro_en
+             plainto_tsquery('english', ${acronymText}) as acro_en,
+             plainto_tsquery('english', ${defTerm ?? ""}) as def_en
     ),
     codes as (select phraseto_tsquery('simple', t) as cq from unnest(${codes}::text[]) as t),
     live as (
@@ -185,22 +232,36 @@ export async function retrieve(
       order by lr desc
       limit ${opts.candidates}
     ),
+    -- Definition questions (D44): chunks that define the term are pinned to the top, at most 2.
+    -- A glossary line loses to dozens of table chunks that merely name the term in a header.
+    -- The index finds chunks with the term; the regex keeps only those that define it.
+    defs as materialized (
+      select c.id, row_number() over (order by ts_rank_cd(c.tsv, q.def_en) desc, c.ordinal) as r
+      from chunks c, q
+      where ${defPattern}::text is not null and numnode(q.def_en) > 0
+        and c.user_id = ${userId} and c.version_id in (select id from live)
+        and c.tsv @@ q.def_en and c.content ~* ${defPattern}::text
+      limit 2
+    ),
     rv as (select id, dist, row_number() over (order by dist) as r from vec),
     rl as (select id, all_terms, all_codes, all_acronyms, row_number() over (order by lr desc) as r from lex),
     fused as (
-      select coalesce(rv.id, rl.id) as id,
+      select coalesce(rv.id, rl.id, d.id) as id,
              1 - rv.dist as cosine,
              rv.r as vec_rank,
              rl.r as lex_rank,
-             coalesce(1.0 / (${opts.rrfK} + rv.r), 0) + coalesce(1.0 / (${opts.rrfK} + rl.r), 0) as score,
+             d.id is not null as definition,
+             coalesce(1.0 / (${opts.rrfK} + rv.r), 0) + coalesce(1.0 / (${opts.rrfK} + rl.r), 0)
+               + case when d.id is not null then 10 - d.r else 0 end as score,
              max(1 - rv.dist) over () as max_cosine,
              coalesce(bool_or(rl.all_terms) over (), false) as any_all_terms,
              coalesce(bool_or(rl.all_codes) over (), false) as any_all_codes,
              coalesce(bool_or(rl.all_acronyms) over (), false) as any_all_acronyms
       from rv full outer join rl on rv.id = rl.id
+      full outer join defs d on d.id = coalesce(rv.id, rl.id)
     )
     select f.id, f.cosine::float8 as cosine, f.vec_rank::int as vec_rank, f.lex_rank::int as lex_rank,
-           f.score::float8 as score, f.max_cosine::float8 as max_cosine, f.any_all_terms, f.any_all_codes, f.any_all_acronyms,
+           f.score::float8 as score, f.definition, f.max_cosine::float8 as max_cosine, f.any_all_terms, f.any_all_codes, f.any_all_acronyms,
            (select numnode(all_en) from q)::int as en_nodes,
            c.version_id, v.document_id, d.display_name as doc_name, v.version_no, c.ordinal, c.kind,
            c.heading_path, c.page_start, c.page_end, c.page_spans, c.content
@@ -245,6 +306,7 @@ export async function retrieve(
     lexRank: r.lex_rank,
     score: r.score,
     stitched: false,
+    definition: r.definition,
   }));
 
   if (reason) chunks.push(...(await stitchTableParts(tx, userId, chunks, opts.maxStitched ?? 3)));
@@ -308,6 +370,7 @@ async function stitchTableParts(tx: Tx, userId: string, hits: RetrievedChunk[], 
       lexRank: null,
       score: 0,
       stitched: true,
+      definition: false,
     });
   }
   return out;
