@@ -571,3 +571,18 @@ Real-PDF failures left: E01 (the housing fact sits in a long paragraph of the Pr
 
 **Not done:** the "�" decimal points (Appendix B), and the letter-spaced title "p r e s i d e n t" still heads every chunk's heading path.
 
+## D48. A polished interface from CSS alone
+
+The interface got glass surfaces, soft ambient glows, page transitions, staggered entrances, hover and press feedback, skeleton loading, typing dots for the answer stages, and animated success states. Colours, behaviour and every request are unchanged: the diff only touches markup and class names, plus one display-only `signedIn` flag on the sign-in button.
+
+- **CSS only, no animation library.** The production CSP blocks style attributes (`style-src` with a nonce), which rules out libraries that animate through inline styles. Everything is classes in `globals.css` (`.glass`, `.card`, `.btn-*`, `.field`, `.enter`, `.stagger`, `.msg-in`…) built on the palette variables, so dark mode (D42) needs no extra rules.
+- **Page transitions** come from `app/template.tsx`, which remounts on navigation. Entrance animations use `animation-fill-mode: backwards`, so no transform is left on an element once it has appeared. A lingering transform would make the drawer's `position: fixed` backdrop position itself against the page wrapper.
+- **Cheap to run.** Animations move only `transform` and `opacity`. Lists animate on mount only (React keys keep polled rows mounted, so the 2-second document poll doesn't replay them). Backdrop blur is limited to the header, the composer, cards and popovers.
+- **Accessibility.**
+  - `prefers-reduced-motion` turns every animation and transition off, and the chat's auto-scroll stops being smooth.
+  - `prefers-reduced-transparency`, and browsers without `backdrop-filter`, get solid surfaces.
+  - Every spinner sits next to text, and skeletons carry a screen-reader label.
+  - There is a visible `:focus-visible` outline everywhere.
+  - Glass surfaces stay 78–94% opaque, so text contrast doesn't depend on what is behind them.
+- **Gotcha:** the CSS minifier (Lightning CSS) treats `backdrop-filter` and `-webkit-backdrop-filter` as one property and keeps the last one written. With the prefixed line second, the build shipped only the prefix, which Chrome ignores, so there was no blur. Write only the standard property; the minifier adds the prefix for Safari itself.
+

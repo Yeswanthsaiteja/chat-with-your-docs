@@ -129,3 +129,9 @@ A truthful record of places where the AI assistant (Claude Code) was wrong, was 
 - **Regression found, not hidden:** fix 1 alone broke R09 (a core question). The cause was a ranking flaw that real data exposed; fixed with the exact-match arm (D47), with a test that fails without it.
 - **A test that didn't test:** my first exact-arm test passed with the arm off. Reworked it until it failed without the arm (one result slot, where the exact match has to beat a chunk ranked high in both lists).
 
+## 2026-12-11: interface polish
+
+- **Blur that wasn't there:** I wrote both `backdrop-filter` and `-webkit-backdrop-filter` on the glass classes. The minifier kept only the prefixed one, so production had no blur. The screenshots looked plausible, so I only caught it by reading the computed style. Fixed by writing the standard property only (D48).
+- **Popover too transparent:** the first glass popover let the dark message bubbles show through and hurt legibility. It now uses a more opaque variant.
+- Checked in the rebuilt production container (strict CSP) in light, dark and mobile sizes: sign-up, upload, ask, citation, scope picker, drawer, password change and account deletion (on a throwaway account, deleted afterwards). No console errors. Reduced motion was checked only by confirming the rule ships in the CSS; I had no way to emulate the setting in the browser.
+
