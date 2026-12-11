@@ -6,6 +6,7 @@ Sign up, upload PDF, Word, text or Markdown files, and ask questions about them.
 - [The six requirements, and how each is met](#the-six-requirements-and-how-each-is-met)
 - [Architecture](#architecture)
 - [Decisions](#decisions)
+- [AI setup](#ai-setup)
 - [Tests](#tests)
 - [Eval](#eval)
 - [What I didn't build](#what-i-didnt-build)
@@ -148,7 +149,18 @@ Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISI
 
 Other notable ones: local embeddings so document text never leaves the machine for embedding (D19); a relevance gate on absolute signals rather than rank fusion scores (D21); plain-text rendering instead of sanitised Markdown (D24); statements may only contain links that their quote contains (D33).
 
-[AI_LOG.md](AI_LOG.md) records, truthfully, the mistakes the AI assistant made while building this and how each was caught.
+---
+
+## AI setup
+
+I built this with **Claude Code** as the coding assistant. The product itself calls Claude through the Anthropic API.
+
+- **[CLAUDE.md](CLAUDE.md)** holds the rules the assistant worked under: the repository layout and commands, ten hard rules (every tenant query inside `withUser` under row-level security, never log document content, document text is data and never instructions, no answer without verification, 404 for anything cross-tenant, hard deletes, secrets from env only, no whole-pipeline frameworks), and the six requirements as acceptance criteria that each need automated tests.
+- **[PLAN.md](PLAN.md)** is the design, written and reviewed before any code; each milestone was built against it and committed separately.
+- **The product's prompts** are in [`apps/api/src/chat/prompt.ts`](apps/api/src/chat/prompt.ts): the answer prompt (quoted claims only, passages are data), the question-rewrite prompt for follow-ups, and the support-check prompt.
+- **[AI_LOG.md](AI_LOG.md)** records every place the assistant was wrong and how it was caught, small slips included.
+
+**One place the AI was wrong, and how I caught it.** The support check (D43) is a second model call that drops claims their quotes don't actually back. The assistant's first version of its prompt said "when in doubt, answer not supported". That sounds safe, but it made the checker drop *correct* claims, such as a comparison across a table. Its fix for that went wrong too: a table instruction worded so the answering model cited only the header row for single values. The eval went from 28/29 to 27/29 and then 26/29. The eval's per-question "support check removed N claims" note showed the drop, and a debug flag that printed the rejected claims showed why. The fix gave single values and comparisons their own instructions and removed "when in doubt". Two runs then scored 28/29 again with nothing wrongly removed, and both cases became live tests. All five runs, the worse ones included, are committed in `eval/results/`.
 
 ---
 
