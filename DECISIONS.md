@@ -495,3 +495,21 @@ The quote check (D22) proves a quote exists in a passage retrieved for this requ
 
 **Measured value (added later the same day).** Ten tempting questions (T01–T10 in `eval/questions.json`, with planted traps: a proposed-not-approved dividend, a North-Sea-only certification, a profit forecast with a condition, a rise with no stated cause) were scored for overstated claims with the check off and on. Off: 0 overstated, 9/10 passed. On: 0 overstated, 9/10 passed, one true claim removed (T05). Core questions 28/29 both ways. Latency p50 1.9 s → 3.0 s, p95 5.0 s → 9.2 s; tokens +10%. The answering model already hedges and scopes correctly on these, so the check stays as a fail-closed guard (default on), but it hasn't been shown to catch anything the answering model actually produced. If latency matters more than that insurance, `SUPPORT_CHECK=off` is a defensible setting.
 
+## D44. Definition questions pin the line that defines the term
+
+The eval's one remaining core failure, R11 "How does the annual report define utilisation?", was a retrieval miss (D38, D39). The glossary line "Utilisation: the share of calendar days…" lost to 36 fleet-register chunks that have "Utilisation" as a column header: they match the word in both arms, so the one paragraph that defines it ranked below the top 8.
+
+**The rule:**
+- `definitionTerm` recognises only clear definition phrasings: "define X" / "definition of X", "what does X mean / stand for / refer to", "what is meant by X", "what counts as X", and "what is (a/an) X?" for a term of at most three words not starting with the/your/our/this (so "What is the Pro plan price?" isn't one).
+- For those, a third arm finds chunks with the term (full-text index) and a line or sentence that defines it: the term at a line or sentence start, followed by `:`, a dash, `means`, `is defined as`, `refers to`, `is the`/`are the` (a case-insensitive regex built from the escaped term, so a question can't change its shape).
+- Up to two such chunks are pinned to the top of the results. Everything else is unchanged: the gate, the other ranks, and every non-definition question.
+
+**Measured:** the live eval went to 29/29 on the core questions (retrieval recall 19/19), the tempting questions stayed 9/10 with 0 overstated, and nothing else changed. The new tests fail with the arm switched off.
+
+**Rejected:**
+- *Down-weighting table chunks:* tables are where most figures live (R03–R06).
+- *A "glossary" heading boost:* only helps documents that call it that; definitions also sit in prose and footnotes.
+- *Raising top-k:* 36 competing chunks would need a top-k near 40, with the token cost on every question.
+
+**Known gaps:** a definition worded another way ("We measure utilisation as…", "Utilisation, which we define as…") isn't matched, and neither is a question phrased indirectly ("Explain utilisation"). The pinned chunks still have to pass the gate and the quote check like any other.
+

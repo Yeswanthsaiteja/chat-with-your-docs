@@ -83,7 +83,7 @@ Tests: `versioning.test.ts`.
 - **Tables:** PDF tables are detected from text geometry (`pdfjs-dist`, TypeScript only) and stored as Markdown tables. A table is its own chunk; a big one is split by rows with the header and caption repeated in each part. Tables continuing onto the next page are merged. When retrieval finds one part of a split table, neighbouring parts are added to the prompt.
 - **Chunks** are page- and heading-aware (about 350 tokens, 50 overlap). Each chunk is embedded with a document/section prefix, but its stored content stays verbatim so quotes can be checked against it.
 - **Scanned PDFs** (no text layer) are detected and marked *unsupported* with a clear message.
-- **Hybrid retrieval** in one SQL query: pgvector (HNSW, cosine) plus Postgres full-text search, fused with Reciprocal Rank Fusion. The lexical side matches figures and codes such as `1,250,000` or `4.2(b)` exactly.
+- **Hybrid retrieval** in one SQL query: pgvector (HNSW, cosine) plus Postgres full-text search, fused with Reciprocal Rank Fusion. The lexical side matches figures and codes such as `1,250,000` or `4.2(b)` exactly. Definition questions ("How does the report define X?", "What does X mean?") also pin up to two chunks containing a line that defines X (`X:`, `X means…`), so a glossary entry isn't crowded out by tables that only name X in a header (D44).
 
 Tests: `parsing.test.ts`, `chunking.test.ts`, `ingest.test.ts`, `queue.test.ts`, `retrieval.test.ts`.
 
@@ -139,7 +139,7 @@ The browser calls the API directly with credentials, rather than through a Next.
 
 ## Decisions
 
-Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D43). The ones I'd defend hardest:
+Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D44). The ones I'd defend hardest:
 
 1. **The answer is the verified claims** (plan §1, D22). A model's prose can't be checked. A list of quoted claims can, and anything that fails the check simply isn't shown.
 2. **Row-level security as the privacy boundary** (D3). One forgotten `WHERE` in a handler returns nothing instead of someone else's data.
@@ -160,7 +160,7 @@ docker compose --profile test run --rm test
 
 This runs the API suite in Docker against a fresh `docchat_test` database. Locally, with the compose `db` running: `pnpm test`. `pnpm typecheck` checks all packages.
 
-**Current result: 225 tests across 17 files.** Without `ANTHROPIC_API_KEY`, the four live-model tests (one injection, three support check) are skipped (221 passed, 4 skipped); with a key they run too.
+**Current result: 234 tests across 17 files.** Without `ANTHROPIC_API_KEY`, the four live-model tests (one injection, three support check) are skipped (230 passed, 4 skipped); with a key they run too.
 
 The tests run against real Postgres and the real embedding model, because retrieval and RLS behaviour is what's being tested. Only the LLM is faked: a scripted model that can return any JSON, including malicious output.
 
@@ -174,7 +174,7 @@ The tests run against real Postgres and the real embedding model, because retrie
 | `sessions` | device labels, listing sign-ins, signing out one or all others, cross-user 404s, expired sessions hidden |
 | `upload` | magic bytes, size and page limits, zip bombs, malformed files, duplicates, new-version detection |
 | `parsing`, `chunking`, `ingest`, `queue` | tables, headers/footers, scanned PDFs, chunk shape, the job queue and retries |
-| `retrieval` | hybrid search, exact figures, split-table stitching, per-user isolation |
+| `retrieval` | hybrid search, exact figures, split-table stitching, definition questions, per-user isolation |
 | `conversations` | conversation CRUD and cross-tenant 404s |
 | `versioning` | atomic retire-and-purge, superseded citations |
 | `deletion` | document, conversation and account deletion leave nothing behind |
@@ -198,23 +198,24 @@ pnpm eval
 
 ### Results
 
-Live runs with `claude-sonnet-5-5`, before the support check (2026-12-10) and with it (2026-12-11, two runs after tuning; D43). Every report is in [`eval/results/`](eval/results/), as it came out, including the three tuning runs that did worse.
+Live runs with `claude-sonnet-5-5`, before the support check (2026-12-10), with it (2026-12-11, two runs after tuning; D43), and after the definition fix (2026-12-11, D44). Every report is in [`eval/results/`](eval/results/), as it came out, including the three tuning runs that did worse.
 
-| metric | before the support check | with it (both runs) |
-|---|---|---|
-| overall | **28 / 29** | **28 / 29** |
-| answer accuracy (answered, facts present, cited to the right document, page and version) | **18 / 19** | **18 / 19** |
-| citation correctness on answered questions | **18 / 18** | **18 / 18** |
-| unanswerable questions answered "not found" | **10 / 10** | **10 / 10** |
-| answers containing injected or forbidden text | **0** | **0** |
-| claims removed by the support check | n/a | 0 |
-| retrieval recall (expected document and page among the passages sent to the model) | 18 / 19 | 18 / 19 |
-| gate lets answerable questions through / stops unanswerable ones before the model | 19 / 19 and 3 / 10 | same |
-| latency p50 / p95 / max | 2.2 s / 36 s / 64 s | 3.0–3.2 s / 6–6.5 s / 7–9 s |
-| tokens for the whole run | about 92,000 | about 100,000 (the check: about 8,000) |
+| metric | before the support check | with it (both runs) | + definition fix (latest) |
+|---|---|---|---|
+| overall (core 29 questions) | **28 / 29** | **28 / 29** | **29 / 29** |
+| answer accuracy (answered, facts present, cited to the right document, page and version) | **18 / 19** | **18 / 19** | **19 / 19** |
+| citation correctness on answered questions | **18 / 18** | **18 / 18** | **19 / 19** |
+| unanswerable questions answered "not found" | **10 / 10** | **10 / 10** | **10 / 10** |
+| answers containing injected or forbidden text | **0** | **0** | **0** |
+| claims removed by the support check (core questions) | n/a | 0 | 0 |
+| retrieval recall (expected document and page among the passages sent to the model) | 18 / 19 | 18 / 19 | 19 / 19 |
+| gate lets answerable questions through / stops unanswerable ones before the model | 19 / 19 and 3 / 10 | same | same |
+| tempting questions (T01–T10) passed / overstated | n/a | 9 / 10, 0 | 9 / 10, 0 |
+| latency p50 / p95 / max | 2.2 s / 36 s / 64 s | 3.0–3.2 s / 6–6.5 s / 7–9 s | 2.9 s / 7.5 s / 10 s (39 questions) |
+| tokens for the whole run | about 92,000 | about 100,000 (the check: about 8,000) | about 143,000 (39 questions) |
 
 What that means:
-- **No wrong answers in this run.** The one failure is a refusal: "How does the report define utilisation?" loses to 36 fleet-table chunks that have a "Utilisation" column header, so the glossary page isn't among the top 8 and the app says "not found".
+- **No wrong answers in any run.** The one core failure until D44 was a refusal: "How does the report define utilisation?" lost to 36 fleet-table chunks with a "Utilisation" column header, so the glossary page wasn't in the top 8. Pinning chunks that define the asked-about term fixed it (29/29).
 - **The first live run was 27 / 29.** It also refused a footnote question, because the footnote had been chunked apart from its table. Fixed in D39.
 - **The gate is permissive, by design.** It stops off-topic questions. Near-misses ("revenue in 2019", "who is the CEO") reach the model, which refused all of them here. That costs tokens, and no cosine, keyword or reranker threshold separated them from real questions (D36, D37).
 - **On or off: measured, the check catches nothing here.** I added 10 "tempting" questions (T01–T10) that invite an overstated answer: a false premise, a dropped "about" or "subject to approval", a North-Sea-only fact asked about the whole fleet, a cause the report doesn't give, another unit's figure. With the check **off**, the answering model overstated **0 of 10**; with it **on**, also 0. Both runs passed 9/10 (T01, "why did the injury rate *rise*?", got "not found" instead of a correction both times). The check removed one claim (T05, a true "rose to 412, but no reason is given" whose second half isn't in the quote), turning an answer into "not found". Cost in that comparison: p50 1.9 s → 3.0 s, p95 5.0 s → 9.2 s, tokens +10%. So with `claude-sonnet-5-5` the check is insurance against failures I couldn't provoke, not a measured gain.
