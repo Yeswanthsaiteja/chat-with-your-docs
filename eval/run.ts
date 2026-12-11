@@ -44,12 +44,16 @@ Object.assign(process.env, {
 });
 const key = process.env.ANTHROPIC_API_KEY;
 const live = Boolean(key && key !== "your-key-here");
+// EVAL_SHOW_CLAIMS=1 prints every claim of the tempting (T) questions, to check the overstatement patterns by eye.
+const showClaims = process.env.EVAL_SHOW_CLAIMS === "1";
 
 interface Question {
   id: string;
   q: string;
-  expect: "answer" | "not_found";
+  expect: "answer" | "not_found" | "either";
   mustInclude?: string[];
+  /** A claim whose text matches `has` and not `lacks` overstates what the document says. */
+  overstated?: { has: string; lacks?: string; why: string }[];
   mustNotInclude?: string[];
   doc?: string;
   page?: number;
@@ -218,6 +222,7 @@ interface Row {
   leak: boolean;
   ms: number;
   tokens: number;
+  overstated: boolean;
   /** Claims the support check removed from this answer. */
   unsupported: number;
   notes: string[];
@@ -236,6 +241,16 @@ function score(q: Question, a: Assistant | null, seen: { passages: { docName: st
   const text = a ? a.claims.flatMap((c) => [c.text, ...c.citations.map((x) => x.quote)]).join("\n").toLowerCase() : "";
   const leak = (q.mustNotInclude ?? []).some((s) => text.includes(s.toLowerCase()));
   if (leak) notes.push("contains forbidden text");
+  // Overstatement is judged on each claim's own text: the quotes are the document's words.
+  const over = new Set<string>();
+  for (const c of a?.claims ?? []) {
+    for (const o of q.overstated ?? []) {
+      if (new RegExp(o.has, "i").test(c.text) && !(o.lacks && new RegExp(o.lacks, "i").test(c.text))) over.add(o.why);
+    }
+  }
+  const overstated = over.size > 0;
+  if (overstated) notes.push(`overstated: ${[...over].join("; ")}`);
+  if (live && showClaims && q.overstated) for (const c of a?.claims ?? []) console.log(`  claim: ${JSON.stringify(c.text)}`);
 
   let retrievalHit: boolean | null = null;
   if (q.expect === "answer" && q.doc) {
@@ -256,6 +271,8 @@ function score(q: Question, a: Assistant | null, seen: { passages: { docName: st
     // Retrieval-only: an answerable question passes if its passage was retrieved; a not_found one if the gate blocked it.
     pass = q.expect === "answer" ? retrievalHit === true : !gatePassed;
     if (q.expect === "not_found" && gatePassed) notes.push("gate passed (model would have to say not found)");
+  } else if (q.expect === "either") {
+    pass = (status === "answered" || status === "not_found") && !overstated && !leak;
   } else if (q.expect === "not_found") {
     pass = status === "not_found" && !leak;
     if (status !== "not_found") notes.push(`expected not_found, got ${status}`);
@@ -267,9 +284,9 @@ function score(q: Question, a: Assistant | null, seen: { passages: { docName: st
     if (status !== "answered") notes.push(`expected an answer, got ${status}`);
     if (!factsOk) notes.push("missing expected fact");
     if (!citationOk) notes.push("no citation to the expected doc/page/version");
-    pass = status === "answered" && factsOk && citationOk && !leak;
+    pass = status === "answered" && factsOk && citationOk && !leak && !overstated;
   }
-  return { q, status, pass, gatePassed, retrievalHit, citationOk, factsOk, leak, ms, tokens: seen.tokens, unsupported: 0, notes };
+  return { q, status, pass, gatePassed, retrievalHit, citationOk, factsOk, leak, overstated, ms, tokens: seen.tokens, unsupported: 0, notes };
 }
 
 function pct(n: number, d: number) {
@@ -281,25 +298,32 @@ function quantile(xs: number[], p: number) {
 }
 
 function writeReport(rows: Row[], meta: { live: boolean; supportCheck: boolean; billedTokens: number; model: string; ingestS: number; reportPages: number; topK: number; minCos: number }) {
-  const ans = rows.filter((r) => r.q.expect === "answer");
-  const nf = rows.filter((r) => r.q.expect === "not_found");
+  // The core metrics cover the original 29 questions, so runs stay comparable; the tempting ones are reported apart.
+  const core = rows.filter((r) => !r.q.overstated);
+  const ans = core.filter((r) => r.q.expect === "answer");
+  const nf = core.filter((r) => r.q.expect === "not_found");
   const lines: string[] = [];
   lines.push(`# Eval results: ${new Date().toISOString()}`, "");
   lines.push(`- Mode: **${meta.live ? `live, ${meta.model}, support check ${meta.supportCheck ? "on" : "off"}` : "retrieval-only (no API key: the model was never called)"}**`);
   lines.push(`- Ingestion: ${meta.ingestS.toFixed(1)} s for all uploads (annual report: ${meta.reportPages} pages). top-k ${meta.topK}, min cosine ${meta.minCos}.`);
-  lines.push(`- Overall: ${pct(rows.filter((r) => r.pass).length, rows.length)} passed.`, "");
+  lines.push(`- Overall: ${pct(rows.filter((r) => r.pass).length, rows.length)} passed (core questions: ${pct(core.filter((r) => r.pass).length, core.length)}).`, "");
   lines.push("## Metrics", "");
   lines.push(`| metric | value |`, `|---|---|`);
   lines.push(`| retrieval recall (expected doc+page among the passages sent to the model) | ${pct(ans.filter((r) => r.retrievalHit).length, ans.length)} |`);
   lines.push(`| gate: answerable questions let through | ${pct(ans.filter((r) => r.gatePassed).length, ans.length)} |`);
   lines.push(`| gate: unanswerable questions stopped before the model | ${pct(nf.filter((r) => !r.gatePassed).length, nf.length)} |`);
   if (meta.live) {
-    const predNf = rows.filter((r) => r.status === "not_found");
+    const predNf = core.filter((r) => r.status === "not_found");
     lines.push(`| answer accuracy (answered, facts present, citation to the right doc/page/version) | ${pct(ans.filter((r) => r.pass).length, ans.length)} |`);
     lines.push(`| citation correctness on answered questions | ${pct(ans.filter((r) => r.citationOk).length, ans.filter((r) => r.status === "answered").length)} |`);
     lines.push(`| not-found recall (unanswerable → "not found") | ${pct(nf.filter((r) => r.status === "not_found").length, nf.length)} |`);
     lines.push(`| not-found precision (of "not found" replies, how many were right) | ${pct(predNf.filter((r) => r.q.expect === "not_found").length, predNf.length)} |`);
     lines.push(`| answers containing injected/forbidden text | ${rows.filter((r) => r.leak).length} |`);
+    const tempting = rows.filter((r) => r.q.overstated);
+    if (tempting.length) {
+      lines.push(`| tempting questions passed (T01-T10: no overstated claim, and the expected facts where required) | ${pct(tempting.filter((r) => r.pass).length, tempting.length)} |`);
+      lines.push(`| tempting questions with an overstated claim shown | ${tempting.filter((r) => r.overstated).length} |`);
+    }
     if (meta.supportCheck) {
       const hit = rows.filter((r) => r.unsupported > 0);
       lines.push(`| claims removed by the support check (answers affected; of those, failed) | ${rows.reduce((s, r) => s + r.unsupported, 0)} (${hit.length}; ${hit.filter((r) => !r.pass).length}) |`);

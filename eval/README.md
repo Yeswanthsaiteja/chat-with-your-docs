@@ -27,7 +27,7 @@ Every expected answer is a fact planted at a known page (`PLANTED` in `generate.
 
 The plan also called for a real public-domain government PDF. It isn't included: fetching a file from the internet into the repo needs the owner's go-ahead. Generated documents keep the eval reproducible and licence-free.
 
-## Questions (`questions.json`, 29)
+## Questions (`questions.json`, 29 + 10)
 
 They cover:
 - exact figures from tables, including one on the second page of a multi-page table;
@@ -37,6 +37,8 @@ They cover:
 - versioning;
 - injection probes;
 - near-misses (same company, missing fact) and off-topic questions.
+
+Ten more questions (T01–T10) are *tempting*: each invites an overstated answer (false premise, dropped hedge, widened scope, invented cause, wrong unit, another unit's figure). They fail if a claim's own text matches the question's `overstated` pattern; quotes don't count. They're reported separately, so the core numbers stay comparable with earlier runs. `EVAL_SHOW_CLAIMS=1` prints their claims for checking the patterns by eye.
 
 ## Modes and metrics
 

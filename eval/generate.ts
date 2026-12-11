@@ -52,6 +52,12 @@ export const PLANTED = {
   ebitdaTarget: "Across the group, we target an EBITDA margin of 17 percent by 2027.",
   brent: "A one-dollar move in the Brent oil price changes annual group EBITDA by about NOK 21 million.",
   utilisation: "Utilisation: the share of calendar days in the year on which a vessel was on hire to a customer.",
+  // Traps for the "tempting" questions (T01-T10): each is easy to overstate (drop a hedge, widen a
+  // scope, invent a cause). They sit on existing pages and use no randomness, so nothing else moves.
+  dividend: "The Board proposes a dividend of NOK 4.50 per share for 2025, subject to approval at the annual general meeting in May 2026.",
+  dp2: "All Offshore Supply vessels operating in the North Sea are certified to DP2.",
+  offHire: ["Off-hire days in the Subsea Services fleet rose to 412 in 2025.", "During the year, three vessels were also moved from the Baltic to the Mediterranean."],
+  ferryProfit: "We expect Ferry Operations to return to profit in 2026, provided the coastal route concession is renewed.",
 } as const;
 
 const PROSE: Record<string, string[]> = {
@@ -166,13 +172,14 @@ export function annualReport(): { pdf: Buffer; pages: number; factPages: Record<
   const kf: PdfText[] = [{ x: 72, y: 720, text: "Key figures", size: 14 }];
   let y = paragraph(kf, PLANTED.groupRevenue, 690);
   y = paragraph(kf, PLANTED.employees, y);
+  y = paragraph(kf, PLANTED.dividend, y);
   y = paragraph(kf, `${sentence("ops")} ${sentence("ops")}`, y);
   add(kf, "groupRevenue");
   factPages.employees = factPages.groupRevenue!;
   add(prosePage("Letter from the CEO", ["ops", "outlook"], [PLANTED.ebitdaTarget]), "ebitdaTarget");
 
   UNITS.forEach((unit, ui) => {
-    add(prosePage(`${ui + 1}. ${unit}`, ["ops"]));
+    add(prosePage(`${ui + 1}. ${unit}`, ["ops"], unit === "Offshore Supply" ? [PLANTED.dp2] : []), unit === "Offshore Supply" ? "dp2" : undefined);
 
     // Revenue table: regions x quarters.
     const rev: PdfText[] = [{ x: 72, y: 720, text: `Table ${ui + 1}.1: ${unit} revenue by region (NOK thousands)`, size: 10 }];
@@ -211,9 +218,9 @@ export function annualReport(): { pdf: Buffer; pages: number; factPages: Record<
     add(hc, unit === "Shipyard and Repair" ? "bergenFootnote" : undefined);
 
     add(prosePage(`${unit}: safety`, ["safety"], unit === "Harbour Towage" ? [PLANTED.towageLtif] : []), unit === "Harbour Towage" ? "towageLtif" : undefined);
-    add(prosePage(`${unit}: operations review`, ["ops"]));
+    add(prosePage(`${unit}: operations review`, ["ops"], unit === "Subsea Services" ? [...PLANTED.offHire] : []), unit === "Subsea Services" ? "offHire" : undefined);
     add(prosePage(null, ["ops", "safety"]));
-    add(prosePage(`${unit}: outlook`, ["outlook"]));
+    add(prosePage(`${unit}: outlook`, ["outlook"], unit === "Ferry Operations" ? [PLANTED.ferryProfit] : []), unit === "Ferry Operations" ? "ferryProfit" : undefined);
     add(prosePage(`${unit}: risks`, ["risk"], ui === 0 ? [PLANTED.brent] : []), ui === 0 ? "brent" : undefined);
     add(prosePage(null, ["risk", "outlook"]));
   });
