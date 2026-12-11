@@ -122,3 +122,10 @@ A truthful record of places where the AI assistant (Claude Code) was wrong, was 
 - **How it was caught:** the eval's new per-question "support check removed N claims" note. Then a debug flag (`EVAL_SHOW_UNSUPPORTED=1`) printed the rejected claims and quotes, which showed the header-only citation and the footnote.
 - **Fix:** separate instructions for single values (the row, plus the header as its own citation) and comparisons (the whole table); the checker may read a footnote with its table and accepts plain restatements; "when in doubt" removed. Back to 28/29 in two runs, nothing removed. Both cases are now live tests. All five runs are committed, including the worse ones.
 
+## 2026-12-11: real-PDF parser fix, a stale bundle and a deleted report
+
+- **Stale build:** I evaluated the body-size fix without rebuilding `apps/api/dist`, which the eval's parser thread runs from. The run used the old parser and I nearly read its results as the fix's. Caught because E01's failing quote was still the old fragment. While rebuilding I also ran `tsc` with an output dir by mistake, which wrote stray `dist/src` and `dist/test` (removed; build output only).
+- **Deleted a real result:** before the final run I deleted the report of the valid "fix 1 only" run (30/31 core, R09 regressed) along with the invalid one. The project rule is that results are committed as they come out, failures included. Its numbers are in D47 from the run's console output; the file itself is gone.
+- **Regression found, not hidden:** fix 1 alone broke R09 (a core question). The cause was a ranking flaw that real data exposed; fixed with the exact-match arm (D47), with a test that fails without it.
+- **A test that didn't test:** my first exact-arm test passed with the arm off. Reworked it until it failed without the arm (one result slot, where the exact match has to beat a chunk ranked high in both lists).
+
