@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CitationDetailDto } from "@app/shared";
 import { apiFetch } from "@/lib/api";
+import { SkeletonRows } from "./ui";
 
 /** Side panel: where a citation came from, with the quote highlighted inside its full passage. */
 export function CitationPanel({ citationId, onClose }: { citationId: string; onClose: () => void }) {
@@ -43,7 +44,7 @@ export function CitationPanel({ citationId, onClose }: { citationId: string; onC
         <div className="min-w-0">
           <p className="text-xs uppercase tracking-wide text-zinc-500">Source</p>
           {c ? (
-            <>
+            <div key={citationId} className="fade-in">
               <p className="truncate font-medium" title={c.docName}>
                 {c.docName}
               </p>
@@ -52,12 +53,16 @@ export function CitationPanel({ citationId, onClose }: { citationId: string; onC
                 {c.page !== null && <> · p. {c.page}</>}
                 {c.section && <> · § {c.section}</>}
               </p>
-            </>
+            </div>
+          ) : error ? (
+            <p className="fade-in text-sm text-zinc-500">This source is no longer available.</p>
           ) : (
-            <p className="text-sm text-zinc-500">{error ? "This source is no longer available." : "Loading…"}</p>
+            <div className="mt-1 w-56">
+              <SkeletonRows rows={2} label="Loading…" />
+            </div>
           )}
         </div>
-        <button ref={closeRef} onClick={onClose} className="rounded px-2 py-1 text-zinc-500 hover:bg-zinc-100" aria-label="Close source panel">
+        <button ref={closeRef} onClick={onClose} className="rounded-md px-2 py-1 text-zinc-500 transition-all duration-150 hover:rotate-90 hover:bg-zinc-100 hover:text-zinc-900" aria-label="Close source panel">
           ✕
         </button>
       </div>
@@ -70,16 +75,16 @@ export function CitationPanel({ citationId, onClose }: { citationId: string; onC
       <div className="flex-1 overflow-auto p-4 text-sm leading-relaxed">
         {c && passage && at >= 0 ? (
           // Plain text only: document content is never rendered as HTML or markdown.
-          <p className="whitespace-pre-wrap break-words font-mono text-[13px] text-zinc-700">
+          <p key={citationId} className="fade-in whitespace-pre-wrap break-words font-mono text-[13px] text-zinc-700">
             {passage.slice(0, at)}
-            <mark ref={markRef} className="rounded bg-amber-200 px-0.5 text-zinc-900">{passage.slice(at, at + c.quote.length)}</mark>
+            <mark ref={markRef} className="highlight-glow rounded bg-amber-200 px-0.5 text-zinc-900">{passage.slice(at, at + c.quote.length)}</mark>
             {passage.slice(at + c.quote.length)}
           </p>
         ) : c ? (
-          <>
+          <div key={citationId} className="fade-in">
             <p className="mb-2 text-xs text-zinc-500">{passage ? "Quoted text:" : "The full passage is no longer stored; the quoted text was:"}</p>
             <blockquote className="whitespace-pre-wrap border-l-4 border-amber-300 pl-3 text-zinc-800">{c.quote}</blockquote>
-          </>
+          </div>
         ) : null}
       </div>
     </aside>

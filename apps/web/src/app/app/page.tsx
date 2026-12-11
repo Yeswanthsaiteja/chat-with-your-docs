@@ -8,6 +8,7 @@ import { ChatPanel } from "@/components/ChatPanel";
 import { CitationPanel } from "@/components/CitationPanel";
 import { ConversationList } from "@/components/ConversationList";
 import { DocumentsPanel } from "@/components/DocumentsPanel";
+import { BrandMark, LoadingScreen } from "@/components/ui";
 import { apiFetch, errorMessage, postJson } from "@/lib/api";
 
 /**
@@ -99,43 +100,44 @@ export default function AppPage() {
     router.replace("/login");
   }
 
-  if (!user) return <main className="p-8 text-sm text-zinc-500">Loading…</main>;
+  if (!user) return <LoadingScreen />;
 
   return (
     <div className="flex h-dvh flex-col">
-      <header className="flex items-center justify-between gap-2 border-b border-zinc-200 px-3 py-2.5 sm:px-4">
+      <header className="glass relative z-10 flex items-center justify-between gap-2 border-b border-zinc-200 px-3 py-2.5 sm:px-4">
         <div className="flex items-center gap-2">
           <button
             onClick={() => setDrawer((d) => !d)}
-            className="rounded-md border border-zinc-300 px-2 py-1 text-sm lg:hidden"
+            className="btn btn-ghost px-2 py-1 text-sm lg:hidden"
             aria-expanded={drawer}
             aria-controls="sidebar"
           >
             ☰ <span className="sr-only">Documents and conversations</span>
           </button>
+          <BrandMark size="sm" />
           <h1 className="text-lg font-semibold">DocChat</h1>
         </div>
         <div className="flex min-w-0 items-center gap-3 text-sm">
           <span className="hidden truncate text-zinc-600 sm:inline">{user.email}</span>
-          <Link href="/settings" className="text-zinc-600 hover:underline">
+          <Link href="/settings" className="rounded-md px-1.5 py-1 text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900">
             Settings
           </Link>
-          <button onClick={logout} className="rounded-md border border-zinc-300 px-3 py-1 hover:bg-zinc-50">
+          <button onClick={logout} className="btn btn-ghost px-3 py-1">
             Sign out
           </button>
         </div>
       </header>
       <div className="relative flex min-h-0 flex-1">
-        {drawer && <div className="fixed inset-0 z-20 bg-black/20 lg:hidden" onClick={() => setDrawer(false)} aria-hidden />}
+        {drawer && <div className="fade-in fixed inset-0 z-20 bg-black/25 backdrop-blur-[2px] lg:hidden" onClick={() => setDrawer(false)} aria-hidden />}
         <nav
           id="sidebar"
           aria-label="Documents and conversations"
-          className={`${drawer ? "translate-x-0" : "-translate-x-full"} absolute inset-y-0 left-0 z-30 w-80 max-w-[85vw] space-y-6 overflow-auto border-r border-zinc-200 bg-zinc-50 p-4 transition-transform lg:static lg:translate-x-0`}
+          className={`${drawer ? "translate-x-0" : "-translate-x-full"} absolute inset-y-0 left-0 z-30 w-80 max-w-[85vw] space-y-6 overflow-auto border-r border-zinc-200 bg-zinc-50 p-4 shadow-2xl transition-transform ease-drawer lg:static lg:translate-x-0 lg:bg-zinc-50/70 lg:shadow-none`}
         >
           {convError && conversations === null ? (
             <p className="text-sm text-red-700">
               Couldn&apos;t load conversations.{" "}
-              <button onClick={() => void loadConversations()} className="underline">
+              <button onClick={() => void loadConversations()} className="link">
                 Retry
               </button>
             </p>
@@ -167,25 +169,31 @@ export default function AppPage() {
               title={conversations?.find((c) => c.id === activeId)?.title}
             />
           ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+            <div className="stagger flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+              <span className="mb-1 grid h-14 w-14 place-items-center rounded-2xl border border-zinc-200 bg-white text-zinc-500 shadow-sm" aria-hidden>
+                <svg viewBox="0 0 24 24" className="h-7 w-7" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />
+                  <path d="M8.5 11h7M8.5 14h4" />
+                </svg>
+              </span>
               <p className="max-w-sm text-sm text-zinc-600">
                 {documents.length === 0
                   ? "Upload a PDF, Word, text or Markdown file, then ask questions about it. Every answer cites the exact passage it came from."
                   : "Ask questions about your documents. Every answer cites the exact passage it came from."}
               </p>
               {documents.length === 0 && (
-                <button onClick={() => setDrawer(true)} className="text-sm underline lg:hidden">
+                <button onClick={() => setDrawer(true)} className="link text-sm lg:hidden">
                   Upload a document
                 </button>
               )}
-              <button onClick={newConversation} className="rounded-md bg-zinc-900 px-4 py-2 text-sm text-white">
+              <button onClick={newConversation} className="btn btn-primary px-4 py-2 text-sm">
                 Start a conversation
               </button>
             </div>
           )}
         </main>
         {citationId && (
-          <div className="absolute inset-0 z-10 bg-white sm:left-auto sm:w-[28rem] sm:shadow-xl xl:static xl:shadow-none">
+          <div className="slide-in-right absolute inset-0 z-10 bg-white sm:left-auto sm:w-[28rem] sm:shadow-2xl xl:static xl:shadow-none">
             <CitationPanel citationId={citationId} onClose={() => setCitationId(null)} />
           </div>
         )}

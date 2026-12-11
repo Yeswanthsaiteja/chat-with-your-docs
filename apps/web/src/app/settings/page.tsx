@@ -7,6 +7,7 @@ import type { UserDto } from "@app/shared";
 import { ActiveSessions } from "@/components/ActiveSessions";
 import { ChangePasswordForm } from "@/components/ChangePasswordForm";
 import { DeleteAccountForm } from "@/components/DeleteAccountForm";
+import { BrandMark, LoadingScreen } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 
 export default function SettingsPage() {
@@ -22,31 +23,34 @@ export default function SettingsPage() {
       .catch(() => router.replace("/login"));
   }, [router]);
 
-  if (!user) return <main className="p-8 text-sm text-zinc-500">Loading…</main>;
+  if (!user) return <LoadingScreen />;
 
   return (
-    <main className="mx-auto max-w-xl space-y-8 px-4 py-8">
+    <main className="stagger mx-auto max-w-xl space-y-6 px-4 py-10">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">Settings</h1>
-        <Link href="/app" className="text-sm text-zinc-600 hover:underline">
-          ← Back to documents
+        <div className="flex items-center gap-2.5">
+          <BrandMark size="sm" />
+          <h1 className="text-2xl font-semibold">Settings</h1>
+        </div>
+        <Link href="/app" className="group rounded-md px-1.5 py-1 text-sm text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900">
+          <span className="inline-block transition-transform duration-200 group-hover:-translate-x-0.5">←</span> Back to documents
         </Link>
       </div>
-      <section className="space-y-1">
+      <section className="card space-y-1 p-5">
         <h2 className="font-medium">Account</h2>
         <p className="text-sm text-zinc-600">
           Signed in as <strong className="break-all">{user.email}</strong>
         </p>
       </section>
-      <section className="space-y-3 rounded-lg border border-zinc-200 p-4">
+      <section className="card space-y-3 p-5">
         <h2 className="font-medium">Change password</h2>
         <ChangePasswordForm email={user.email} onChanged={() => setSessionsKey((k) => k + 1)} />
       </section>
-      <section className="space-y-3 rounded-lg border border-zinc-200 p-4">
+      <section className="card space-y-3 p-5">
         <h2 className="font-medium">Where you&apos;re signed in</h2>
         <ActiveSessions key={sessionsKey} onSignedOut={() => router.replace("/login")} />
       </section>
-      <section className="space-y-3 rounded-lg border border-red-200 p-4">
+      <section className="card space-y-3 border-red-200 p-5">
         <h2 className="font-medium text-red-700">Delete account</h2>
         <DeleteAccountForm email={user.email} onDeleted={() => router.replace("/signup")} />
       </section>

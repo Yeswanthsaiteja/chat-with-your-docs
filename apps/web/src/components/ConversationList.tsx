@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { ConversationDto } from "@app/shared";
+import { SkeletonRows } from "./ui";
 
 const TITLE_MAX = 200; // UpdateConversationRequest.title
 
@@ -39,16 +40,16 @@ export function ConversationList({ conversations, loading, activeId, onSelect, o
     <div>
       <div className="mb-2 flex items-center justify-between">
         <h2 className="text-sm font-semibold">Conversations</h2>
-        <button onClick={onNew} className="rounded-md border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-50">
+        <button onClick={onNew} className="btn btn-ghost px-2.5 py-1 text-xs">
           New
         </button>
       </div>
       {loading ? (
-        <p className="text-xs text-zinc-500">Loading…</p>
+        <SkeletonRows label="Loading conversations…" />
       ) : conversations.length === 0 ? (
-        <p className="text-xs text-zinc-500">No conversations yet.</p>
+        <p className="fade-in text-xs text-zinc-500">No conversations yet.</p>
       ) : (
-        <ul className="space-y-0.5">
+        <ul className="stagger space-y-0.5">
           {conversations.map((c) =>
             editing?.id === c.id ? (
               <li key={c.id}>
@@ -74,11 +75,11 @@ export function ConversationList({ conversations, loading, activeId, onSelect, o
                     onBlur={() => void save()}
                     aria-label="Conversation name"
                     aria-describedby={error?.id === c.id ? `rename-error-${c.id}` : undefined}
-                    className="w-full rounded border border-zinc-400 bg-white px-2 py-1 text-sm outline-none focus:border-zinc-900"
+                    className="field w-full rounded-md border border-zinc-400 px-2 py-1 text-sm outline-none"
                   />
                 </form>
                 {error?.id === c.id && (
-                  <p id={`rename-error-${c.id}`} role="alert" className="px-2 pt-0.5 text-xs text-red-700">
+                  <p id={`rename-error-${c.id}`} role="alert" className="shake px-2 pt-0.5 text-xs text-red-700">
                     {error.text}
                   </p>
                 )}
@@ -88,7 +89,7 @@ export function ConversationList({ conversations, loading, activeId, onSelect, o
                 <button
                   onClick={() => onSelect(c.id)}
                   onDoubleClick={() => setEditing({ id: c.id, title: c.title })}
-                  className={`flex-1 truncate rounded px-2 py-1 text-left text-sm ${c.id === activeId ? "bg-zinc-200 font-medium" : "hover:bg-zinc-100"}`}
+                  className={`flex-1 truncate rounded-md px-2 py-1.5 text-left text-sm transition-all duration-200 ${c.id === activeId ? "bg-white font-medium shadow-sm ring-1 ring-zinc-200" : "hover:bg-zinc-100 active:scale-[0.99]"}`}
                   title={c.title}
                 >
                   {c.title}
@@ -98,7 +99,7 @@ export function ConversationList({ conversations, loading, activeId, onSelect, o
                     setError(null);
                     setEditing({ id: c.id, title: c.title });
                   }}
-                  className="ml-1 rounded px-1 text-xs text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 lg:opacity-0 lg:focus:opacity-100 lg:group-hover:opacity-100"
+                  className="ml-1 rounded px-1 text-xs text-zinc-400 transition-all duration-150 hover:bg-zinc-100 hover:text-zinc-900 lg:opacity-0 lg:focus:opacity-100 lg:group-hover:opacity-100"
                   aria-label={`Rename conversation ${c.title}`}
                   title="Rename"
                 >
@@ -108,7 +109,7 @@ export function ConversationList({ conversations, loading, activeId, onSelect, o
                   onClick={() => {
                     if (confirm(`Delete "${c.title}"? This permanently removes its messages.`)) onDelete(c.id);
                   }}
-                  className="rounded px-1 text-xs text-zinc-400 hover:bg-zinc-100 hover:text-red-600 lg:opacity-0 lg:focus:opacity-100 lg:group-hover:opacity-100"
+                  className="rounded px-1 text-xs text-zinc-400 transition-all duration-150 hover:bg-zinc-100 hover:text-red-600 lg:opacity-0 lg:focus:opacity-100 lg:group-hover:opacity-100"
                   aria-label={`Delete conversation ${c.title}`}
                   title="Delete"
                 >

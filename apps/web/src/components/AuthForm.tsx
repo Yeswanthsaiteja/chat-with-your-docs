@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { errorMessage, postJson } from "@/lib/api";
 import { MatchHint, newPasswordError, PasswordChecklist, PasswordInput } from "./PasswordFields";
+import { BrandMark, Spinner, SuccessCheck } from "./ui";
 
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter();
@@ -14,6 +15,8 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const [remember, setRemember] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Purely visual: shown on the button while the app page loads after a successful sign-in.
+  const [signedIn, setSignedIn] = useState(false);
   const isSignup = mode === "signup";
   const [expired, setExpired] = useState(false);
   useEffect(() => setExpired(new URLSearchParams(window.location.search).has("expired")), []);
@@ -35,6 +38,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         setError(await errorMessage(res));
         return;
       }
+      setSignedIn(true);
       router.replace("/app");
     } catch {
       setError("Can't reach the server. Is the API running?");
@@ -44,17 +48,22 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-4 py-8">
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-4 py-10">
+      <div className="enter mb-6 flex items-center gap-2.5">
+        <BrandMark />
+        <span className="text-lg font-semibold tracking-tight">DocChat</span>
+      </div>
+      <div className="card enter p-6 sm:p-8">
       <h1 className="text-2xl font-semibold">{isSignup ? "Create your account" : "Sign in"}</h1>
       <p className="mt-1 text-sm text-zinc-600">
         {isSignup ? "Your documents are private to your account." : "Welcome back."}
       </p>
       {expired && !isSignup && (
-        <p role="status" className="mt-4 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+        <p role="status" className="enter mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
           Your session ended. Please sign in again.
         </p>
       )}
-      <form onSubmit={onSubmit} className="mt-6 space-y-4" noValidate>
+      <form onSubmit={onSubmit} className="stagger mt-6 space-y-4" noValidate>
         <label className="block">
           <span className="text-sm font-medium">Email</span>
           <input
@@ -63,7 +72,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="mt-1 w-full rounded-md border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900"
+            className="field mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none"
           />
         </label>
 
@@ -92,7 +101,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           </div>
         )}
 
-        <label className="flex items-start gap-2 text-sm">
+        <label className="flex cursor-pointer items-start gap-2 text-sm">
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="mt-0.5 h-4 w-4 accent-zinc-900" />
           <span>
             Keep me signed in
@@ -103,21 +112,34 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         </label>
 
         {error && (
-          <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+          <p key={error} role="alert" className="shake rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
             {error}
           </p>
         )}
         <button
           type="submit"
           disabled={busy}
-          className="w-full rounded-md bg-zinc-900 px-3 py-2 font-medium text-white disabled:opacity-50"
+          className="btn btn-primary w-full px-3 py-2.5 disabled:opacity-60"
         >
-          {busy ? "Please wait…" : isSignup ? "Create account" : "Sign in"}
+          {busy ? (
+            <>
+              <Spinner /> Please wait…
+            </>
+          ) : signedIn ? (
+            <>
+              <SuccessCheck /> {isSignup ? "Account created" : "Signed in"}
+            </>
+          ) : isSignup ? (
+            "Create account"
+          ) : (
+            "Sign in"
+          )}
         </button>
       </form>
-      <p className="mt-6 text-sm text-zinc-600">
+      </div>
+      <p className="enter mt-6 text-center text-sm text-zinc-600">
         {isSignup ? "Already have an account? " : "New here? "}
-        <Link href={isSignup ? "/login" : "/signup"} className="font-medium text-zinc-900 underline">
+        <Link href={isSignup ? "/login" : "/signup"} className="link font-medium text-zinc-900">
           {isSignup ? "Sign in" : "Create an account"}
         </Link>
       </p>

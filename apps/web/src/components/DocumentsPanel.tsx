@@ -5,6 +5,7 @@ import type { DocumentDto, PreflightResponse, UploadResponse } from "@app/shared
 import { apiFetch, errorMessage, postJson } from "@/lib/api";
 import { sha256Hex } from "@/lib/hash";
 import { StatusBadge } from "./StatusBadge";
+import { SkeletonRows, Spinner, SuccessCheck } from "./ui";
 
 const ACCEPT = ".pdf,.docx,.txt,.md,.markdown";
 /** Files taken from one pick or drop. The API allows 60 uploads per hour by default. */
@@ -194,7 +195,7 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
 
   return (
     <section
-      className={`rounded-md transition-colors ${dragging ? "bg-zinc-100 outline-2 outline-dashed outline-zinc-400" : ""}`}
+      className={`rounded-xl transition-all duration-300 ${dragging ? "dropzone-active" : ""}`}
       onDragOver={(e) => {
         if (![...e.dataTransfer.types].includes("Files")) return;
         e.preventDefault();
@@ -208,7 +209,10 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
     >
       <div className="flex items-center justify-between">
         <h2 className="text-base font-semibold">Your documents</h2>
-        <label className="cursor-pointer rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white focus-within:ring-2 focus-within:ring-zinc-400">
+        <label className="btn btn-primary cursor-pointer px-3 py-1.5 text-sm focus-within:ring-2 focus-within:ring-zinc-400 focus-within:ring-offset-2">
+          <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M10 13V4M6 8l4-4 4 4M4 14v1a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-1" />
+          </svg>
           Upload
           <input
             ref={inputRef}
@@ -230,15 +234,16 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
 
       {notice && (
         <p
+          key={notice.text}
           role={notice.kind === "error" ? "alert" : "status"}
-          className={`mt-3 rounded-md px-3 py-2 text-sm ${notice.kind === "error" ? "bg-red-50 text-red-700" : "bg-zinc-50 text-zinc-700"}`}
+          className={`mt-3 rounded-lg px-3 py-2 text-sm ${notice.kind === "error" ? "shake bg-red-50 text-red-700" : "enter bg-zinc-50 text-zinc-700"}`}
         >
           {notice.text}
         </p>
       )}
 
       {queue.length > 0 && (
-        <div className="mt-3 rounded-md border border-zinc-200">
+        <div className="enter mt-3 overflow-hidden rounded-xl border border-zinc-200 bg-white/70 shadow-sm">
           <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-1.5 text-xs">
             <span className="font-medium" aria-live="polite">
               {unfinished > 0 ? `${finished} of ${queue.length} done` : `${queue.length} file${queue.length === 1 ? "" : "s"} done`}
@@ -246,7 +251,7 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
             {finished > 0 && (
               <button
                 onClick={() => setQueue((q) => q.filter((i) => !FINISHED.includes(i.state)))}
-                className="text-zinc-500 hover:text-zinc-900 hover:underline"
+                className="link text-zinc-500 hover:text-zinc-900"
               >
                 Clear finished
               </button>
@@ -254,16 +259,21 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
           </div>
           <ul className="max-h-72 divide-y divide-zinc-100 overflow-auto" aria-label="Upload queue">
             {queue.map((item) => (
-              <li key={item.key} className="px-3 py-2 text-sm">
+              <li key={item.key} className="enter px-3 py-2 text-sm">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="min-w-0 truncate" title={item.file.name}>
                     {item.file.name}
                   </span>
-                  <span className={`shrink-0 text-xs font-medium ${STATE_STYLE[item.state]}`}>{STATE_LABEL[item.state]}</span>
+                  <span key={item.state} className={`fade-in inline-flex shrink-0 items-center gap-1 text-xs font-medium ${STATE_STYLE[item.state]}`}>
+                    {(item.state === "checking" || item.state === "uploading") && <Spinner className="h-3 w-3" />}
+                    {item.state === "done" && <SuccessCheck className="h-3.5 w-3.5" />}
+                    {STATE_LABEL[item.state]}
+                  </span>
                 </div>
+                {item.state === "uploading" && <div className="bar-indeterminate mt-1.5" aria-hidden />}
                 {item.text && <p className="mt-0.5 text-xs text-zinc-600">{item.text}</p>}
                 {item.state === "ask" && item.existing && (
-                  <div role="group" aria-label={`New version of ${item.existing.name}?`} className="mt-1.5 rounded-md bg-amber-50 p-2 text-xs">
+                  <div role="group" aria-label={`New version of ${item.existing.name}?`} className="pop-in mt-1.5 rounded-lg bg-amber-50 p-2 text-xs ring-1 ring-amber-200">
                     <p>
                       You already have <strong className="break-all">{item.existing.name}</strong>
                       {item.existing.current ? ` (v${item.existing.current.versionNo})` : ""}. Upload this as{" "}
@@ -273,17 +283,17 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
                     <div className="mt-1.5 flex flex-wrap gap-2">
                       <button
                         onClick={() => answer(item, { replaces: item.existing!.id })}
-                        className="rounded bg-zinc-900 px-2 py-1 text-white"
+                        className="btn btn-primary rounded-md px-2 py-1"
                       >
                         Upload as v{item.existing.versionCount + 1}
                       </button>
                       <button
                         onClick={() => answer(item, { keepSeparate: true })}
-                        className="rounded border border-zinc-300 bg-white px-2 py-1"
+                        className="btn btn-ghost rounded-md px-2 py-1"
                       >
                         Keep both
                       </button>
-                      <button onClick={() => answer(item, "skip")} className="px-1 py-1 text-zinc-600 hover:underline">
+                      <button onClick={() => answer(item, "skip")} className="link px-1 py-1 text-zinc-600">
                         Skip
                       </button>
                     </div>
@@ -298,20 +308,22 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
       {docs === null && loadFailed ? (
         <p className="mt-6 text-sm text-red-700">
           Couldn&apos;t load your documents.{" "}
-          <button onClick={() => void load()} className="underline">
+          <button onClick={() => void load()} className="link">
             Retry
           </button>
         </p>
       ) : docs === null ? (
-        <p className="mt-6 text-sm text-zinc-500">Loading…</p>
+        <div className="mt-4">
+          <SkeletonRows label="Loading documents…" />
+        </div>
       ) : docs.length === 0 ? (
-        <p className="mt-6 rounded-md border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500">
+        <p className="enter mt-6 rounded-xl border border-dashed border-zinc-300 bg-white/50 p-6 text-center text-sm text-zinc-500">
           No documents yet. Drop files here or use Upload to start asking questions.
         </p>
       ) : (
-        <ul className="mt-4 divide-y divide-zinc-100 rounded-md border border-zinc-200">
+        <ul className="stagger mt-4 divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white/70 shadow-sm">
           {docs.map((d) => (
-            <li key={d.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
+            <li key={d.id} className="row-hover flex items-center justify-between gap-3 px-3 py-2.5">
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium" title={d.name}>
                   {d.name}
@@ -329,7 +341,7 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
               </div>
               <div className="flex shrink-0 flex-col items-end gap-1">
                 {d.current && <StatusBadge version={d.current} />}
-                <label className="cursor-pointer text-xs text-zinc-500 hover:text-zinc-900 hover:underline">
+                <label className="cursor-pointer text-xs text-zinc-500 transition-colors hover:text-zinc-900 hover:underline">
                   New version…
                   <input
                     type="file"
@@ -346,7 +358,7 @@ export function DocumentsPanel({ onDocuments }: { onDocuments?: (docs: DocumentD
                 </label>
                 <button
                   onClick={() => void remove(d)}
-                  className="text-xs text-zinc-400 hover:text-red-600 hover:underline"
+                  className="text-xs text-zinc-400 transition-colors hover:text-red-600 hover:underline"
                   aria-label={`Delete ${d.name}`}
                 >
                   Delete

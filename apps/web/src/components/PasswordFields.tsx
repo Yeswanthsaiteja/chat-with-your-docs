@@ -3,7 +3,7 @@
 import { useId, useState } from "react";
 import { PASSWORD_MAX, PASSWORD_RULES, passwordContainsEmail, passwordProblems } from "@app/shared";
 
-const INPUT = "w-full rounded-md border border-zinc-300 px-3 py-2 pr-16 outline-none focus:border-zinc-900";
+const INPUT = "field w-full rounded-lg border border-zinc-300 px-3 py-2 pr-16 outline-none";
 
 /** A password input with a Show/Hide toggle. The value never leaves this component except through onChange. */
 export function PasswordInput({
@@ -48,7 +48,7 @@ export function PasswordInput({
           onClick={() => setShown((s) => !s)}
           aria-label={shown ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
           aria-pressed={shown}
-          className="absolute inset-y-0 right-0 px-3 text-xs font-medium text-zinc-600 hover:text-zinc-900"
+          className="absolute inset-y-0 right-0 rounded-r-lg px-3 text-xs font-medium text-zinc-600 transition-colors hover:text-zinc-900"
         >
           {shown ? "Hide" : "Show"}
         </button>
@@ -73,15 +73,19 @@ export function PasswordChecklist({ id, password, email }: { id: string; passwor
   return (
     <div id={id} className="mt-2 space-y-2">
       <div className="flex items-center gap-2" aria-hidden={password.length === 0}>
-        <div className="h-1.5 flex-1 overflow-hidden rounded bg-zinc-200">
-          <div className={`h-full ${width} ${bar} transition-all`} />
+        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-200">
+          <div className={`h-full rounded-full ${width} ${bar} transition-all duration-500 ease-out`} />
         </div>
         <span className="w-12 text-right text-xs text-zinc-600">{word}</span>
       </div>
       <ul className="grid grid-cols-1 gap-x-3 gap-y-0.5 text-xs sm:grid-cols-2" aria-label="Password requirements">
         {items.map((i) => (
-          <li key={i.key} className={i.ok ? "text-emerald-700" : "text-zinc-500"}>
-            <span aria-hidden>{i.ok ? "✓" : "○"}</span> {i.label}
+          <li key={i.key} className={`transition-colors duration-300 ${i.ok ? "text-emerald-700" : "text-zinc-500"}`}>
+            {/* Keyed so the tick pops in when a rule becomes met. */}
+            <span key={String(i.ok)} aria-hidden className={`inline-block w-3 ${i.ok ? "pop-in" : ""}`}>
+              {i.ok ? "✓" : "○"}
+            </span>{" "}
+            {i.label}
             <span className="sr-only">{i.ok ? " (met)" : " (not met)"}</span>
           </li>
         ))}
@@ -103,7 +107,7 @@ export function MatchHint({ id, password, confirm }: { id: string; password: str
   if (!confirm) return <span id={id} />;
   const same = password === confirm;
   return (
-    <span id={id} role="status" className={`mt-1 block text-xs ${same ? "text-emerald-700" : "text-red-700"}`}>
+    <span id={id} key={String(same)} role="status" className={`fade-in mt-1 block text-xs ${same ? "text-emerald-700" : "text-red-700"}`}>
       {same ? "✓ Passwords match" : "Passwords don't match"}
     </span>
   );

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SessionDto, SessionsResponse } from "@app/shared";
 import { apiFetch, errorMessage } from "@/lib/api";
+import { SkeletonRows, Spinner } from "./ui";
 
 const RELATIVE = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 
@@ -66,12 +67,12 @@ export function ActiveSessions({ onSignedOut }: { onSignedOut: () => void }) {
     return error ? (
       <p className="text-sm text-red-700">
         {error}{" "}
-        <button onClick={() => void load()} className="underline">
+        <button onClick={() => void load()} className="link">
           Retry
         </button>
       </p>
     ) : (
-      <p className="text-sm text-zinc-500">Loading…</p>
+      <SkeletonRows rows={2} label="Loading your sign-ins…" />
     );
   }
 
@@ -79,14 +80,15 @@ export function ActiveSessions({ onSignedOut }: { onSignedOut: () => void }) {
 
   return (
     <div className="space-y-3">
-      <ul className="divide-y divide-zinc-100 rounded-md border border-zinc-200" aria-label="Signed-in browsers">
+      <ul className="stagger divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white/60" aria-label="Signed-in browsers">
         {sessions.map((s) => (
-          <li key={s.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
+          <li key={s.id} className="row-hover flex items-center justify-between gap-3 px-3 py-2.5">
             <div className="min-w-0 text-sm">
               <p className="font-medium">
                 {s.device ?? "Unknown device"}
                 {s.current && (
-                  <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                  <span className="ml-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                    <span className="pulse-dot h-1.5 w-1.5 rounded-full bg-emerald-700" aria-hidden />
                     This browser
                   </span>
                 )}
@@ -99,10 +101,16 @@ export function ActiveSessions({ onSignedOut }: { onSignedOut: () => void }) {
             <button
               onClick={() => void end(s)}
               disabled={busy !== null}
-              className="shrink-0 rounded-md border border-zinc-300 px-2.5 py-1 text-xs hover:bg-zinc-50 disabled:opacity-50"
+              className="btn btn-ghost shrink-0 px-2.5 py-1 text-xs disabled:opacity-50"
               aria-label={s.current ? "Sign out of this browser" : `Sign out ${s.device ?? "unknown device"}`}
             >
-              {busy === s.id ? "Signing out…" : "Sign out"}
+              {busy === s.id ? (
+                <>
+                  <Spinner className="h-3 w-3" /> Signing out…
+                </>
+              ) : (
+                "Sign out"
+              )}
             </button>
           </li>
         ))}
@@ -111,13 +119,13 @@ export function ActiveSessions({ onSignedOut }: { onSignedOut: () => void }) {
         <button
           onClick={() => void end("others")}
           disabled={busy !== null}
-          className="text-sm text-red-700 hover:underline disabled:opacity-50"
+          className="link text-sm text-red-700 disabled:opacity-50"
         >
           {busy === "others" ? "Signing out…" : `Sign out ${others} other browser${others === 1 ? "" : "s"}`}
         </button>
       )}
       {error && (
-        <p role="alert" className="text-sm text-red-700">
+        <p key={error} role="alert" className="shake text-sm text-red-700">
           {error}
         </p>
       )}

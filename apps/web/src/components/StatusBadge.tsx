@@ -8,6 +8,14 @@ const STYLES: Record<VersionDto["status"], string> = {
   unsupported: "bg-amber-50 text-amber-800",
 };
 
+const DOTS: Record<VersionDto["status"], string> = {
+  queued: "bg-zinc-400",
+  processing: "bg-blue-700 pulse-dot",
+  ready: "bg-emerald-700",
+  failed: "bg-red-700",
+  unsupported: "bg-amber-800",
+};
+
 const LABELS: Record<VersionDto["status"], string> = {
   queued: "Queued",
   processing: "Processing",
@@ -22,10 +30,12 @@ export function StatusBadge({ version }: { version: VersionDto }) {
     version.status === "processing" && p && p.total > 0 ? `Processing · ${p.done}/${p.total} ${p.unit}` : LABELS[version.status];
   return (
     <span
-      className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${STYLES[version.status]}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-current/10 transition-colors duration-300 ${STYLES[version.status]}`}
       title={version.statusDetail ?? undefined}
       aria-live={version.status === "processing" ? "polite" : undefined}
     >
+      {/* Keyed by status so a change (processing → ready) pops the dot in. */}
+      <span key={version.status} className={`pop-in h-1.5 w-1.5 rounded-full ${DOTS[version.status]}`} aria-hidden />
       {label}
     </span>
   );

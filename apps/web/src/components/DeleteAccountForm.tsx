@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { apiFetch, errorMessage } from "@/lib/api";
+import { Spinner } from "./ui";
 
 /** Account deletion: asks for the password and an explicit typed confirmation. */
 export function DeleteAccountForm({ email, onDeleted }: { email: string; onDeleted: () => void }) {
@@ -42,24 +43,30 @@ export function DeleteAccountForm({ email, onDeleted }: { email: string; onDelet
           autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          className="mt-1 w-full rounded-md border border-zinc-300 px-3 py-2"
+          className="field mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none"
         />
       </label>
       <label className="block text-sm">
         Type <strong>delete</strong> to confirm
-        <input value={typed} onChange={(e) => setTyped(e.target.value)} className="mt-1 w-full rounded-md border border-zinc-300 px-3 py-2" />
+        <input value={typed} onChange={(e) => setTyped(e.target.value)} className="field mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none" />
       </label>
       {error && (
-        <p role="alert" className="text-sm text-red-700">
+        <p key={error} role="alert" className="shake text-sm text-red-700">
           {error}
         </p>
       )}
       <button
         type="submit"
         disabled={busy || !password || typed.trim().toLowerCase() !== "delete"}
-        className="rounded-md bg-red-600 px-3 py-1.5 text-sm text-white disabled:opacity-40"
+        className="btn btn-danger px-3 py-1.5 text-sm disabled:opacity-40"
       >
-        {busy ? "Deleting…" : "Delete my account and everything in it"}
+        {busy ? (
+          <>
+            <Spinner /> Deleting…
+          </>
+        ) : (
+          "Delete my account and everything in it"
+        )}
       </button>
     </form>
   );

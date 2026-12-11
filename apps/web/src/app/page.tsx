@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { LoadingScreen } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 
 /** Entry point: signed-in users go to the app, everyone else to sign-in. */
@@ -12,5 +13,5 @@ export default function Home() {
       .then((r) => router.replace(r.ok ? "/app" : "/login"))
       .catch(() => router.replace("/login"));
   }, [router]);
-  return <main className="p-8 text-sm text-zinc-500">Loading…</main>;
+  return <LoadingScreen />;
 }

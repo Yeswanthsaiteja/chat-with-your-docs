@@ -35,23 +35,26 @@ export function ScopePicker({ scope, documents, onChange }: Props) {
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="true"
-        className={`max-w-[12rem] truncate rounded-md border px-2 py-1 hover:bg-zinc-50 ${scope?.length === 0 ? "border-amber-400 text-amber-800" : "border-zinc-300 text-zinc-700"}`}
+        className={`btn btn-ghost max-w-[12rem] rounded-lg px-2 py-1 font-normal ${scope?.length === 0 ? "border-amber-400 text-amber-800" : "text-zinc-700"}`}
         aria-label={`Answer from: ${label}`}
         title="Which documents answers may use"
       >
-        {label} ▾
+        <span className="truncate">{label}</span>
+        <span aria-hidden className={`inline-block transition-transform duration-200 ${open ? "rotate-180" : ""}`}>
+          ▾
+        </span>
       </button>
       {open && (
-        <div className="absolute right-0 z-20 mt-1 max-h-80 w-72 overflow-auto rounded-md border border-zinc-200 bg-white p-3 shadow-lg">
+        <div className="glass-strong popover-in absolute right-0 z-20 mt-1.5 max-h-80 w-72 overflow-auto rounded-xl border border-zinc-200 p-3 shadow-xl">
           <p className="mb-2 text-xs text-zinc-500">Answer only from:</p>
-          <label className="mb-1 flex items-center gap-2">
+          <label className="mb-1 flex cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 transition-colors hover:bg-zinc-100">
             <input type="checkbox" checked={!scope} onChange={() => onChange(null)} /> All documents
           </label>
           {documents.length === 0 && <p className="text-xs text-zinc-500">You have no documents yet.</p>}
           {documents.map((d) => {
             const ready = d.current?.status === "ready";
             return (
-              <label key={d.id} className={`flex items-center gap-2 ${ready ? "" : "text-zinc-400"}`} title={ready ? d.name : "Not ready yet"}>
+              <label key={d.id} className={`flex items-center gap-2 rounded-md px-1 py-0.5 transition-colors ${ready ? "cursor-pointer hover:bg-zinc-100" : "text-zinc-400"}`} title={ready ? d.name : "Not ready yet"}>
                 <input
                   type="checkbox"
                   checked={Boolean(scope?.includes(d.id))}

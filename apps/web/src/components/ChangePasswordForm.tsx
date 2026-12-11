@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { apiFetch, errorMessage } from "@/lib/api";
 import { MatchHint, newPasswordError, PasswordChecklist, PasswordInput } from "./PasswordFields";
+import { Spinner, SuccessCheck } from "./ui";
 
 /** Change password: needs the current one; the API then signs out every other session. */
 export function ChangePasswordForm({ email, onChanged }: { email: string; onChanged?: () => void }) {
@@ -62,17 +63,24 @@ export function ChangePasswordForm({ email, onChanged }: { email: string; onChan
         <MatchHint id="new-pw-match" password={next} confirm={confirm} />
       </div>
       {error && (
-        <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+        <p key={error} role="alert" className="shake rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
           {error}
         </p>
       )}
       {done && (
-        <p role="status" className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+        <p role="status" className="pop-in flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800 ring-1 ring-emerald-700/15">
+          <SuccessCheck />
           Password changed. Every other device has been signed out.
         </p>
       )}
-      <button type="submit" disabled={busy} className="rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
-        {busy ? "Saving…" : "Change password"}
+      <button type="submit" disabled={busy} className="btn btn-primary px-3 py-1.5 text-sm disabled:opacity-60">
+        {busy ? (
+          <>
+            <Spinner /> Saving…
+          </>
+        ) : (
+          "Change password"
+        )}
       </button>
     </form>
   );
