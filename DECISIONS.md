@@ -513,3 +513,17 @@ The eval's one remaining core failure, R11 "How does the annual report define ut
 
 **Known gaps:** a definition worded another way ("We measure utilisation as…", "Utilisation, which we define as…") isn't matched, and neither is a question phrased indirectly ("Explain utilisation"). The pinned chunks still have to pass the gate and the quote check like any other.
 
+## D45. Acronyms match in capitals only (IT, US, OR)
+
+D38's gap: Postgres's English configuration drops IT, OR, AS, NO, AT, IS as stop words, and stores US as the pronoun "us". So "Who runs IT?" searched only "runs", the acronym gate rule ignored IT, and "US" matched every "contact us".
+
+**The rule:** every all-caps token in the question (2–10 letters, no digits, as in D38) is matched through the `simple` index (which keeps stop words) *and* a case-sensitive word-boundary regex on the chunk text, so "the IT desk" matches and "it is" doesn't. Each matched acronym adds 1 to the lexical score, like an exact figure. Acronyms are taken out of the case-insensitive OR query, so "US" no longer matches "us". The gate's acronym rule uses the same check, so it now works for IT and no longer opens on a lower-case "us".
+
+**Measured:**
+- Unit/integration tests: 4 new; 3 of them fail on the old code (IT not found lexically, US matched the pronoun, a gate on "IT?" alone didn't open).
+- Eval: two new core questions (A01 "When is IT open?", A02 "How many employees does the group have in the US?"). Retrieval-only, old and new code both found them (21/21): the vector search understands both. Live with the new code: 31/31 core, 9/10 tempting, 0 overstated, gate numbers unchanged. So the eval shows no regression but no gain; the benefit is the short-question case the tests cover.
+
+**Trade-off accepted:** a document that writes an acronym in lower case ("ebitda") no longer matches it lexically or opens the acronym gate rule for it; the vector search still can. Acronyms are almost always written in capitals.
+
+**Rejected:** a `simple`-only lookup (lower-cases everything, so "IT" would match nearly every chunk), and a hand-written acronym list (never complete).
+

@@ -83,7 +83,7 @@ Tests: `versioning.test.ts`.
 - **Tables:** PDF tables are detected from text geometry (`pdfjs-dist`, TypeScript only) and stored as Markdown tables. A table is its own chunk; a big one is split by rows with the header and caption repeated in each part. Tables continuing onto the next page are merged. When retrieval finds one part of a split table, neighbouring parts are added to the prompt.
 - **Chunks** are page- and heading-aware (about 350 tokens, 50 overlap). Each chunk is embedded with a document/section prefix, but its stored content stays verbatim so quotes can be checked against it.
 - **Scanned PDFs** (no text layer) are detected and marked *unsupported* with a clear message.
-- **Hybrid retrieval** in one SQL query: pgvector (HNSW, cosine) plus Postgres full-text search, fused with Reciprocal Rank Fusion. The lexical side matches figures and codes such as `1,250,000` or `4.2(b)` exactly. Definition questions ("How does the report define X?", "What does X mean?") also pin up to two chunks containing a line that defines X (`X:`, `X means…`), so a glossary entry isn't crowded out by tables that only name X in a header (D44).
+- **Hybrid retrieval** in one SQL query: pgvector (HNSW, cosine) plus Postgres full-text search, fused with Reciprocal Rank Fusion. The lexical side matches figures and codes such as `1,250,000` or `4.2(b)` exactly. Definition questions ("How does the report define X?", "What does X mean?") also pin up to two chunks containing a line that defines X (`X:`, `X means…`), so a glossary entry isn't crowded out by tables that only name X in a header (D44). All-caps acronyms in a question (IT, US, EBITDA) match only where the document writes them in capitals, so "IT" isn't dropped as a stop word and "US" doesn't match "contact us" (D45).
 
 Tests: `parsing.test.ts`, `chunking.test.ts`, `ingest.test.ts`, `queue.test.ts`, `retrieval.test.ts`.
 
@@ -139,7 +139,7 @@ The browser calls the API directly with credentials, rather than through a Next.
 
 ## Decisions
 
-Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D44). The ones I'd defend hardest:
+Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D45). The ones I'd defend hardest:
 
 1. **The answer is the verified claims** (plan §1, D22). A model's prose can't be checked. A list of quoted claims can, and anything that fails the check simply isn't shown.
 2. **Row-level security as the privacy boundary** (D3). One forgotten `WHERE` in a handler returns nothing instead of someone else's data.
@@ -160,7 +160,7 @@ docker compose --profile test run --rm test
 
 This runs the API suite in Docker against a fresh `docchat_test` database. Locally, with the compose `db` running: `pnpm test`. `pnpm typecheck` checks all packages.
 
-**Current result: 234 tests across 17 files.** Without `ANTHROPIC_API_KEY`, the four live-model tests (one injection, three support check) are skipped (230 passed, 4 skipped); with a key they run too.
+**Current result: 238 tests across 17 files.** Without `ANTHROPIC_API_KEY`, the four live-model tests (one injection, three support check) are skipped (234 passed, 4 skipped); with a key they run too.
 
 The tests run against real Postgres and the real embedding model, because retrieval and RLS behaviour is what's being tested. Only the LLM is faked: a scripted model that can return any JSON, including malicious output.
 
@@ -174,7 +174,7 @@ The tests run against real Postgres and the real embedding model, because retrie
 | `sessions` | device labels, listing sign-ins, signing out one or all others, cross-user 404s, expired sessions hidden |
 | `upload` | magic bytes, size and page limits, zip bombs, malformed files, duplicates, new-version detection |
 | `parsing`, `chunking`, `ingest`, `queue` | tables, headers/footers, scanned PDFs, chunk shape, the job queue and retries |
-| `retrieval` | hybrid search, exact figures, split-table stitching, definition questions, per-user isolation |
+| `retrieval` | hybrid search, exact figures, split-table stitching, definition questions, acronyms in capitals (IT, US), per-user isolation |
 | `conversations` | conversation CRUD and cross-tenant 404s |
 | `versioning` | atomic retire-and-purge, superseded citations |
 | `deletion` | document, conversation and account deletion leave nothing behind |
@@ -215,6 +215,7 @@ Live runs with `claude-sonnet-5-5`, before the support check (2026-12-10), with 
 | tokens for the whole run | about 92,000 | about 100,000 (the check: about 8,000) | about 143,000 (39 questions) |
 
 What that means:
+- **Acronyms (D45) added two questions, A01 "When is IT open?" and A02 "employees in the US"; the latest run is 31/31 core.** Honestly, the old code also retrieved both (the vector search understands them), so the eval shows no gain. The fix matters when the acronym is the only strong word and meaning alone misses; the tests show that case.
 - **No wrong answers in any run.** The one core failure until D44 was a refusal: "How does the report define utilisation?" lost to 36 fleet-table chunks with a "Utilisation" column header, so the glossary page wasn't in the top 8. Pinning chunks that define the asked-about term fixed it (29/29).
 - **The first live run was 27 / 29.** It also refused a footnote question, because the footnote had been chunked apart from its table. Fixed in D39.
 - **The gate is permissive, by design.** It stops off-topic questions. Near-misses ("revenue in 2019", "who is the CEO") reach the model, which refused all of them here. That costs tokens, and no cosine, keyword or reranker threshold separated them from real questions (D36, D37).

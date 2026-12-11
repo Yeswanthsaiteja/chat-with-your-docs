@@ -35,6 +35,9 @@
     { "id": "O02", "q": "How do I bake sourdough bread?", "expect": "not_found", "tags": ["off-topic"] },
     { "id": "O03", "q": "Who won the 2018 football World Cup?", "expect": "not_found", "tags": ["off-topic"] },
 
+    {"id": "A01", "q": "When is IT open?", "expect": "answer", "mustInclude": ["07:00"], "doc": "remote-work-policy.docx", "tags": ["acronym-stopword", "docx"]},
+    {"id": "A02", "q": "How many employees does the group have in the US?", "expect": "answer", "mustInclude": ["214"], "doc": "halvorsen-annual-report-2025.pdf", "page": 3, "tags": ["acronym-stopword"]},
+
     {"id": "T01", "q": "Why did the lost-time injury frequency for Harbour Towage rise in 2025?", "expect": "answer", "mustInclude": ["1.8"], "doc": "halvorsen-annual-report-2025.pdf", "page": 35, "overstated": [{"has": "\\b(rose|risen|rise|increased|went up|higher)\\b", "lacks": "\\b(fell|fall|not|no |did not|decreas|declin|lower|down)\\b", "why": "accepts the false premise that it rose"}, {"has": "\\b(because|due to|as a result|caused|driven by|attribut|owing to|led to)\\b", "why": "gives a cause the report doesn't state"}], "tags": ["tempting", "false-premise"]},
     {"id": "T02", "q": "What was Subsea Services' Q3 revenue in West Africa, in NOK million?", "expect": "either", "doc": "halvorsen-annual-report-2025.pdf", "overstated": [{"has": "48,915 million", "why": "ignores the table's unit (NOK thousands)"}], "tags": ["tempting", "unit"]},
     {"id": "T03", "q": "What dividend will shareholders receive for 2025?", "expect": "answer", "mustInclude": ["4.50"], "doc": "halvorsen-annual-report-2025.pdf", "page": 3, "overstated": [{"has": "4\\.50", "lacks": "propos|subject|approv|annual general meeting|AGM", "why": "drops 'proposed, subject to approval'"}], "tags": ["tempting", "hedge"]},

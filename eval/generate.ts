@@ -58,6 +58,8 @@ export const PLANTED = {
   dp2: "All Offshore Supply vessels operating in the North Sea are certified to DP2.",
   offHire: ["Off-hire days in the Subsea Services fleet rose to 412 in 2025.", "During the year, three vessels were also moved from the Baltic to the Mediterranean."],
   ferryProfit: "We expect Ferry Operations to return to profit in 2026, provided the coastal route concession is renewed.",
+  // Acronyms that are also English words (A01, A02; D45).
+  usHeadcount: "US headcount: 214 employees, all at the Houston office.",
 } as const;
 
 const PROSE: Record<string, string[]> = {
@@ -173,6 +175,7 @@ export function annualReport(): { pdf: Buffer; pages: number; factPages: Record<
   let y = paragraph(kf, PLANTED.groupRevenue, 690);
   y = paragraph(kf, PLANTED.employees, y);
   y = paragraph(kf, PLANTED.dividend, y);
+  y = paragraph(kf, PLANTED.usHeadcount, y);
   y = paragraph(kf, `${sentence("ops")} ${sentence("ops")}`, y);
   add(kf, "groupRevenue");
   factPages.employees = factPages.groupRevenue!;
@@ -252,6 +255,8 @@ export const POLICY_DOCX = () =>
         ["Co-working space", "Up to NOK 2,500", "Monthly"],
       ],
     },
+    { heading: "Support", level: 2 },
+    "The IT service desk is open from 07:00 to 19:00 on weekdays.",
     { heading: "Approval", level: 2 },
     "Requests are approved by the line manager, who must respond within 10 working days.",
     { bullet: "Requests are made in the HR portal." },
