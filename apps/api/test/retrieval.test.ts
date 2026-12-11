@@ -371,3 +371,54 @@ describe("exact matches against a crowd of similar chunks", () => {
   });
 });
 
+
+// D52: the vector arm's best match keeps a place among the passages. The eval's E08: the
+// Canada row of a growth-rates table was the #1 semantic match but ranked #86 on words, and
+// 52 chunks holding "GDP" and "2022" outvoted it in the fusion.
+describe("the vector arm's best match against a crowd of word matches", () => {
+  let db: Db;
+  let owner: Db;
+  let blobDir: string;
+  let fay: TestUser;
+  const embedder = testEmbedder();
+  const QUESTION = "What was Canada's real GDP growth rate in 2022?";
+
+  beforeAll(async () => {
+    db = appDb();
+    owner = ownerDb();
+    blobDir = await tempBlobDir();
+    const app = makeApp(db, { BLOB_DIR: blobDir });
+    fay = await signUp(app);
+    const crowd = Array.from(
+      { length: 40 },
+      (_, i) =>
+        `## Note ${i + 1}\n\nGDP in 2022: the Administration's forecast for real GDP, interest rates and the rate of inflation was revised in section ${i + 1} as the 2022 data on growth came in.`,
+    ).join("\n\n");
+    await upload(fay, "outlook.md", `# Economic outlook\n\n${crowd}`);
+    await upload(
+      fay,
+      "tables.md",
+      "# Statistical tables\n\nTable B–61. Growth rates in real gross domestic product by area and country\n\n| Area | 2021 | 2022 | 2023 |\n| --- | --- | --- | --- |\n| Canada | 5.0 | 3.8 | 1.1 |\n| Japan | 2.6 | 1.0 | 1.9 |\n| Mexico | 6.0 | 3.7 | 3.2 |",
+    );
+    const deps = { db, blobs: new LocalBlobStore(blobDir), config: testConfig({ BLOB_DIR: blobDir }), processor: createIngestProcessor({ embedder }), workerId: "t" };
+    while (await runOneJob(deps));
+  }, 120_000);
+  afterAll(async () => {
+    await db.destroy();
+    await owner.destroy();
+    await rm(blobDir, { recursive: true, force: true });
+  });
+
+  it("keeps the table that best matches the question in meaning among the passages", async () => {
+    const r = await withUser(db, fay.id, (tx) => retrieve(tx, fay.id, QUESTION, embedder, { ...OPTS, candidates: 10, topK: 4 }));
+    const table = r.chunks.find((c) => c.content.includes("| Canada | 5.0 | 3.8 |"));
+    expect(table).toBeDefined();
+    expect(table!.vecRank).toBe(1);
+    expect(r.chunks.length).toBeLessThanOrEqual(4 + (OPTS.maxStitched ?? 2));
+  });
+
+  it("still returns exactly topK fused passages when the vector arm's best is already among them", async () => {
+    const r = await withUser(db, fay.id, (tx) => retrieve(tx, fay.id, "Which section revised the Administration's forecast in note 7?", embedder, { ...OPTS, candidates: 10, topK: 4 }));
+    expect(r.chunks.filter((c) => c.vecRank !== null || c.lexRank !== null).length).toBe(4);
+  });
+});

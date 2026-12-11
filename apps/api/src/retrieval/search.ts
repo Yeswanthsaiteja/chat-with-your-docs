@@ -284,18 +284,28 @@ export async function retrieve(
       from rv full outer join rl on rv.id = rl.id
       full outer join defs d on d.id = coalesce(rv.id, rl.id)
       left join rx on rx.id = rl.id
+    ),
+    -- Reserved slot (D52): the vector arm's best match always gets one of the topK places.
+    -- RRF rewards chunks that do well in both arms, so a table of figures, which is often the
+    -- best semantic match but scores low on words spread across hundreds of chunks, could be
+    -- outvoted by chunks ranked 20th+ in meaning. Only when topK leaves room for it (>= 4).
+    ranked as (select f.*, row_number() over (order by f.score desc, f.vec_rank nulls last) as sr from fused f),
+    kept as (
+      select * from ranked
+      where sr < ${opts.topK}
+         or (${opts.topK} >= 4 and vec_rank = 1)
+         or (sr = ${opts.topK} and not (${opts.topK} >= 4 and exists (select 1 from ranked where vec_rank = 1 and sr > ${opts.topK})))
     )
     select f.id, f.cosine::float8 as cosine, f.vec_rank::int as vec_rank, f.lex_rank::int as lex_rank,
            f.score::float8 as score, f.definition, f.max_cosine::float8 as max_cosine, f.any_all_terms, f.any_all_codes, f.any_all_acronyms,
            (select numnode(all_en) from q)::int as en_nodes,
            c.version_id, v.document_id, d.display_name as doc_name, v.version_no, c.ordinal, c.kind,
            c.heading_path, c.page_start, c.page_end, c.page_spans, c.content
-    from fused f
+    from kept f
     join chunks c on c.id = f.id and c.user_id = ${userId}
     join document_versions v on v.id = c.version_id and v.user_id = ${userId}
     join documents d on d.id = v.document_id and d.user_id = ${userId}
-    order by f.score desc, f.vec_rank nulls last
-    limit ${opts.topK}
+    order by f.sr
   `.execute(tx);
 
   const r0 = rows.rows[0];
