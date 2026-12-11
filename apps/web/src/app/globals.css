@@ -1,1 +1,51 @@
 @import "tailwindcss";
+
+/*
+ * Dark mode follows the system setting (prefers-color-scheme), with no toggle.
+ *
+ * Instead of a dark: variant on every class, the palette the components use is
+ * remapped here: the zinc scale is mirrored (white becomes the darkest surface,
+ * zinc-900 the lightest text), and the pale status tints swap with their dark
+ * ends. A new component written with the light classes gets dark mode for free.
+ * Don't add dark: classes on top: they would be remapped a second time.
+ */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark; /* native inputs, checkboxes and scrollbars */
+
+    --color-white: oklch(16.5% 0.005 285.823);
+    --color-zinc-50: oklch(21% 0.006 285.885);
+    --color-zinc-100: oklch(26% 0.006 286.033);
+    --color-zinc-200: oklch(32% 0.01 285.805); /* borders and the selected row */
+    --color-zinc-300: oklch(40% 0.014 285.786);
+    --color-zinc-400: oklch(55.2% 0.016 285.938);
+    --color-zinc-500: oklch(70.5% 0.015 286.067);
+    --color-zinc-600: oklch(80% 0.01 286.286);
+    --color-zinc-700: oklch(87.1% 0.006 286.286);
+    --color-zinc-800: oklch(92% 0.004 286.32);
+    --color-zinc-900: oklch(96.7% 0.001 286.375);
+
+    --color-red-50: oklch(25.8% 0.092 26.042);
+    --color-red-100: oklch(30% 0.11 25.723);
+    --color-red-200: oklch(39.6% 0.141 25.723);
+    --color-red-400: oklch(50.5% 0.213 27.518);
+    --color-red-600: oklch(63.7% 0.237 25.331); /* the delete button, under dark text */
+    --color-red-700: oklch(80.8% 0.114 19.571);
+    --color-red-800: oklch(88.5% 0.062 18.334);
+
+    --color-amber-50: oklch(27.9% 0.077 45.635);
+    --color-amber-100: oklch(33% 0.09 45.904);
+    --color-amber-200: oklch(41.4% 0.112 45.904);
+    --color-amber-300: oklch(47.3% 0.137 46.201);
+    --color-amber-400: oklch(55.5% 0.163 48.998);
+    --color-amber-800: oklch(87.9% 0.169 91.605);
+    --color-amber-900: oklch(92.4% 0.12 95.746);
+
+    --color-emerald-50: oklch(26.2% 0.051 172.552);
+    --color-emerald-700: oklch(76.5% 0.177 163.223);
+    --color-emerald-800: oklch(84.5% 0.143 164.978);
+
+    --color-blue-50: oklch(28.2% 0.091 267.935);
+    --color-blue-700: oklch(80.9% 0.105 251.813);
+  }
+}
