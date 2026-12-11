@@ -5,13 +5,23 @@ import {
   AnswerModelError,
   ModelAnswer,
   RewriteOutput,
+  SupportVerdicts,
   type AnswerModel,
   type AnswerResult,
   type HistoryTurn,
   type PromptPassage,
+  type SupportChecker,
+  type SupportItem,
   type UsageSink,
 } from "./model.js";
-import { ANSWER_SYSTEM_PROMPT, REWRITE_SYSTEM_PROMPT, renderAnswerPrompt, renderRewritePrompt } from "./prompt.js";
+import {
+  ANSWER_SYSTEM_PROMPT,
+  REWRITE_SYSTEM_PROMPT,
+  SUPPORT_SYSTEM_PROMPT,
+  renderAnswerPrompt,
+  renderRewritePrompt,
+  renderSupportPrompt,
+} from "./prompt.js";
 
 /**
  * Claude via the official SDK. Structured outputs constrain the response to
@@ -98,4 +108,73 @@ export class AnthropicAnswerModel implements AnswerModel {
     );
     return { kind: "answer", answer: parsed.data, servedBy: res.model };
   }
+}
+
+/**
+ * The support check (D43) as one call per answer, covering every claim at once.
+ * Same safety setup as answering: structured output, no tools, untrusted text
+ * only inside delimited elements. Any failure throws, and the caller then shows
+ * no claims rather than unchecked ones.
+ */
+export class AnthropicSupportChecker implements SupportChecker {
+  private readonly client: Anthropic;
+
+  constructor(
+    apiKey: string,
+    private readonly model: string,
+    private readonly effort: "low" | "medium" | "high",
+  ) {
+    this.client = new Anthropic({ apiKey, timeout: 60_000, maxRetries: 2 });
+  }
+
+  async check(items: SupportItem[], passages: PromptPassage[], usage?: UsageSink): Promise<Set<string>> {
+    let res;
+    try {
+      res = await this.client.beta.messages.parse({
+        model: this.model,
+        max_tokens: 16000,
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+        thinking: { type: "adaptive" },
+        output_config: { effort: this.effort, format: betaZodOutputFormat(SupportVerdicts) },
+        system: [{ type: "text", text: SUPPORT_SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
+        messages: [{ role: "user", content: renderSupportPrompt(items, passages) }],
+      });
+    } catch (err) {
+      if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
+        throw new AnswerModelError("not_configured", "The answer model rejected the configured API key.");
+      }
+      if (err instanceof Anthropic.APIError || err instanceof Anthropic.APIConnectionError) {
+        logger.warn({ error: err.name, status: (err as { status?: number }).status }, "support check call failed");
+        throw new AnswerModelError("unavailable", "The support check is temporarily unavailable.");
+      }
+      logger.warn({ error: (err as Error)?.name }, "support check returned unusable output");
+      throw new AnswerModelError("bad_output", "The support check returned an unusable response.");
+    }
+
+    usage?.(res.usage.input_tokens, res.usage.output_tokens);
+    if (res.stop_reason === "refusal" || res.stop_reason === "max_tokens") {
+      logger.warn({ stop: res.stop_reason, category: res.stop_details?.category ?? null }, "support check did not complete");
+      throw new AnswerModelError("bad_output", "The support check did not complete.");
+    }
+    const parsed = SupportVerdicts.safeParse(res.parsed_output);
+    if (!parsed.success) throw new AnswerModelError("bad_output", "The support check returned an unusable response.");
+    logger.info({ model: res.model, inputTokens: res.usage.input_tokens, outputTokens: res.usage.output_tokens }, "support check call");
+    return supportedIds(parsed.data, items);
+  }
+}
+
+/**
+ * Claims with a "supported" verdict and no "not supported" one. Unknown ids are
+ * ignored; a claim with no verdict at all is unsupported.
+ */
+export function supportedIds(out: SupportVerdicts, items: SupportItem[]): Set<string> {
+  const known = new Set(items.map((i) => i.id));
+  const yes = new Set<string>();
+  const no = new Set<string>();
+  for (const v of out.verdicts) {
+    const id = v.claim_id.trim();
+    if (known.has(id)) (v.supported ? yes : no).add(id);
+  }
+  return new Set([...yes].filter((id) => !no.has(id)));
 }

@@ -146,7 +146,7 @@ export async function recentHistory(tx: Tx, userId: string, conversationId: stri
 export interface AssistantRecord {
   status: "answered" | "not_found" | "error";
   claims: VerifiedClaim[];
-  meta: { dropped_claims?: number; error_code?: string; gate?: string | null; served_by?: string };
+  meta: { dropped_claims?: number; unsupported_claims?: number; error_code?: string; gate?: string | null; served_by?: string };
 }
 
 /**

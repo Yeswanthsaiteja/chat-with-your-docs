@@ -5,16 +5,18 @@ import { withUser, type Db } from "../db/client.js";
 import type { Embedder } from "../embed/embedder.js";
 import { logger } from "../logger.js";
 import { retrieve, type RetrievedChunk } from "../retrieval/search.js";
-import { AnswerModelError, type AnswerModel, type PromptPassage, type UsageSink } from "./model.js";
+import { AnswerModelError, type AnswerModel, type PromptPassage, type SupportChecker, type UsageSink } from "./model.js";
 import { findConversation, loadMessages, recentHistory, saveAssistantMessage, type AssistantRecord } from "./service.js";
 import { recordUsage, tokensUsedToday } from "./usage.js";
-import { verifyAnswer } from "./verify.js";
+import { verifyAnswer, type VerifiedClaim } from "./verify.js";
 
 export interface ChatDeps {
   db: Db;
   config: Config;
   embedder: Embedder;
   model: AnswerModel;
+  /** The quote-supports-claim pass (D43). Null when SUPPORT_CHECK=off or no model is configured. */
+  supportChecker?: SupportChecker | null;
 }
 
 const DEFAULT_TITLE = "New conversation";
@@ -28,7 +30,7 @@ function pageLabel(c: RetrievedChunk): string | null {
 
 /**
  * One question, end to end:
- * save question -> [rewrite] -> retrieve (+ gate) -> answer -> verify -> save answer.
+ * save question -> [rewrite] -> retrieve (+ gate) -> answer -> verify quotes -> [check support] -> save answer.
  * Emits progress stages; never emits unverified model text. Logs ids, counts and
  * timings only (no question, passage or answer text).
  */
@@ -107,13 +109,33 @@ export async function askQuestion(
       } else {
         onStage("verifying");
         const v = verifyAnswer(result.answer, passages);
+        let claims = v.claims;
+        let unsupported: number | undefined;
+        if (deps.supportChecker && claims.length > 0) {
+          // Throws on failure: no claims are shown unless they were checked.
+          claims = await checkSupport(deps.supportChecker, claims, promptPassages, passages, usage);
+          unsupported = v.claims.length - claims.length;
+        }
         record = {
-          status: v.status,
-          claims: v.claims,
-          meta: { dropped_claims: v.dropped, gate: retrieval.gate.reason, served_by: result.servedBy },
+          status: claims.length > 0 ? "answered" : "not_found",
+          claims,
+          meta: {
+            dropped_claims: v.dropped + (unsupported ?? 0),
+            ...(unsupported !== undefined ? { unsupported_claims: unsupported } : {}),
+            gate: retrieval.gate.reason,
+            served_by: result.servedBy,
+          },
         };
         logger.info(
-          { conversationId, passages: passages.size, claims: v.claims.length, dropped: v.dropped, rejectedCitations: v.rejectedCitations, gate: retrieval.gate.reason },
+          {
+            conversationId,
+            passages: passages.size,
+            claims: claims.length,
+            dropped: v.dropped,
+            unsupported: unsupported ?? null,
+            rejectedCitations: v.rejectedCitations,
+            gate: retrieval.gate.reason,
+          },
           "answer verified",
         );
       }
@@ -133,6 +155,33 @@ export async function askQuestion(
   const userMessage = messages.find((m) => m.role === "user")!;
   const assistantMessage = messages.find((m) => m.role === "assistant")!;
   return { type: "message", userMessage, assistantMessage };
+}
+
+/**
+ * Keeps the claims whose verified quotes support them. The checker sees each
+ * claim with the exact chunk text its quotes matched, plus only the passages
+ * those quotes come from (for headers, units and references).
+ */
+async function checkSupport(
+  checker: SupportChecker,
+  claims: VerifiedClaim[],
+  promptPassages: PromptPassage[],
+  passages: Map<string, RetrievedChunk>,
+  usage: UsageSink,
+): Promise<VerifiedClaim[]> {
+  const aliasOf = new Map([...passages].map(([alias, chunk]) => [chunk.id, alias]));
+  const items = claims.map((c, i) => ({
+    id: `C${i + 1}`,
+    claim: c.text,
+    citations: c.citations.map((x) => ({ passageId: aliasOf.get(x.chunk.id)!, quote: x.quote })),
+  }));
+  const cited = new Set(items.flatMap((i) => i.citations.map((c) => c.passageId)));
+  const supported = await checker.check(
+    items,
+    promptPassages.filter((p) => cited.has(p.id)),
+    usage,
+  );
+  return claims.filter((_, i) => supported.has(`C${i + 1}`));
 }
 
 function titleFrom(question: string): string {

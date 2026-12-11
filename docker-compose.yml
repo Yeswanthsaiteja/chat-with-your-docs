@@ -21,6 +21,8 @@ x-api-env: &api-env
   BLOB_DIR: /data/blobs
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-5-5}
+  SUPPORT_CHECK: ${SUPPORT_CHECK:-on}
+  SUPPORT_CHECK_EFFORT: ${SUPPORT_CHECK_EFFORT:-low}
   MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-50}
   MAX_PDF_PAGES: ${MAX_PDF_PAGES:-500}
   # Every other setting .env.example documents. Defaults repeat config.ts on purpose:

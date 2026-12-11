@@ -10,7 +10,7 @@ import {
   type ConversationDetailDto,
 } from "@app/shared";
 import { currentUserId, requireAuth } from "../auth/middleware.js";
-import type { AnswerModel } from "../chat/model.js";
+import type { AnswerModel, SupportChecker } from "../chat/model.js";
 import { askQuestion, ConversationNotFound } from "../chat/pipeline.js";
 import { findConversation, loadMessages, toConversationDto } from "../chat/service.js";
 import type { Config } from "../config.js";
@@ -44,7 +44,13 @@ function sse(res: Response) {
   };
 }
 
-export function conversationsRouter(db: Db, config: Config, embedder: Embedder, model: AnswerModel): Router {
+export function conversationsRouter(
+  db: Db,
+  config: Config,
+  embedder: Embedder,
+  model: AnswerModel,
+  supportChecker: SupportChecker | null = null,
+): Router {
   const r = Router();
   r.use(requireAuth(db, config));
 
@@ -140,7 +146,7 @@ export function conversationsRouter(db: Db, config: Config, embedder: Embedder, 
 
     const send = sse(res);
     try {
-      const event = await askQuestion({ db, config, embedder, model }, userId, id, question, (stage) => send({ type: "stage", stage }));
+      const event = await askQuestion({ db, config, embedder, model, supportChecker }, userId, id, question, (stage) => send({ type: "stage", stage }));
       send(event);
     } catch (err) {
       if (err instanceof ConversationNotFound) {

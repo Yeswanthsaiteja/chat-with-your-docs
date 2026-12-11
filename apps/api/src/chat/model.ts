@@ -53,6 +53,36 @@ export interface AnswerModel {
   answer(question: string, passages: PromptPassage[], usage?: UsageSink): Promise<AnswerResult>;
 }
 
+/**
+ * Second pass over an already quote-verified answer: does each quote actually
+ * say what its claim says? (The quote check only proves the quote exists.)
+ */
+export const SupportVerdicts = z.object({
+  verdicts: z.array(
+    z.object({
+      claim_id: z.string(),
+      supported: z.boolean(),
+    }),
+  ),
+});
+export type SupportVerdicts = z.infer<typeof SupportVerdicts>;
+
+/** One claim to check, with its verified quotes. `id` (C1, C2, ...) and passage ids are per-request aliases. */
+export interface SupportItem {
+  id: string;
+  claim: string;
+  citations: { passageId: string; quote: string }[];
+}
+
+export interface SupportChecker {
+  /**
+   * Returns the ids of the claims whose quotes support them. A claim missing
+   * from the result counts as unsupported. Throws AnswerModelError when the
+   * check can't be done, so the caller can refuse to show unchecked claims.
+   */
+  check(items: SupportItem[], passages: PromptPassage[], usage?: UsageSink): Promise<Set<string>>;
+}
+
 /** Thrown for transient/unavailable model problems. The message is ours; never model or document text. */
 export class AnswerModelError extends Error {
   constructor(

@@ -37,6 +37,9 @@ const Env = z.object({
 
   ANTHROPIC_API_KEY: z.string().optional(),
   CLAUDE_MODEL: z.string().default("claude-sonnet-5-5"),
+  // Second model pass: drop claims whose quotes don't support them (D43). "off" skips it.
+  SUPPORT_CHECK: z.enum(["on", "off"]).default("on"),
+  SUPPORT_CHECK_EFFORT: z.enum(["low", "medium", "high"]).default("low"),
 
   MAX_UPLOAD_MB: z.coerce.number().positive().default(50),
   MAX_PDF_PAGES: z.coerce.number().int().positive().default(500),

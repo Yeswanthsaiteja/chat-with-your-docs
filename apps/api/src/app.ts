@@ -7,8 +7,8 @@ import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
 import { csrfGuard } from "./http/csrf.js";
 import { errorHandler, notFoundHandler } from "./http/errors.js";
-import { AnthropicAnswerModel } from "./chat/anthropic.js";
-import { unconfiguredModel, type AnswerModel } from "./chat/model.js";
+import { AnthropicAnswerModel, AnthropicSupportChecker } from "./chat/anthropic.js";
+import { unconfiguredModel, type AnswerModel, type SupportChecker } from "./chat/model.js";
 import { sharedEmbedder, type Embedder } from "./embed/embedder.js";
 import { authRouter } from "./routes/auth.js";
 import { citationsRouter, conversationsRouter } from "./routes/conversations.js";
@@ -22,10 +22,17 @@ export interface AppDeps {
   embedder?: Embedder;
   /** Defaults to Claude when ANTHROPIC_API_KEY is set; tests inject a scripted fake. */
   answerModel?: AnswerModel;
+  /** Defaults to Claude when ANTHROPIC_API_KEY is set and SUPPORT_CHECK=on; null skips the check. */
+  supportChecker?: SupportChecker | null;
 }
 
 export function defaultAnswerModel(config: Config): AnswerModel {
   return config.ANTHROPIC_API_KEY ? new AnthropicAnswerModel(config.ANTHROPIC_API_KEY, config.CLAUDE_MODEL) : unconfiguredModel;
+}
+
+export function defaultSupportChecker(config: Config): SupportChecker | null {
+  if (!config.ANTHROPIC_API_KEY || config.SUPPORT_CHECK === "off") return null;
+  return new AnthropicSupportChecker(config.ANTHROPIC_API_KEY, config.CLAUDE_MODEL, config.SUPPORT_CHECK_EFFORT);
 }
 
 /** Builds the Express app. Kept free of side effects (no listen) so tests can mount it. */
@@ -35,6 +42,7 @@ export function createApp({
   blobs = new LocalBlobStore(config.BLOB_DIR),
   embedder = sharedEmbedder({ modelDir: config.EMBED_MODEL_DIR, allowRemote: config.EMBED_ALLOW_REMOTE }),
   answerModel = defaultAnswerModel(config),
+  supportChecker = defaultSupportChecker(config),
 }: AppDeps) {
   const app = express();
   app.disable("x-powered-by");
@@ -66,7 +74,7 @@ export function createApp({
 
   app.use("/auth", authRouter(db, config, blobs));
   app.use("/documents", documentsRouter(db, config, blobs));
-  app.use("/conversations", conversationsRouter(db, config, embedder, answerModel));
+  app.use("/conversations", conversationsRouter(db, config, embedder, answerModel, supportChecker));
   app.use("/citations", citationsRouter(db, config));
 
   app.use(notFoundHandler);

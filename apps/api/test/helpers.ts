@@ -41,7 +41,8 @@ export function testEmbedder() {
  * chat tests inject a ScriptedModel.
  */
 export function makeApp(db: Db, overrides: Partial<Config> = {}, deps: Partial<Omit<AppDeps, "db" | "config">> = {}): Express {
-  return createApp({ db, config: testConfig(overrides), embedder: testEmbedder(), answerModel: unconfiguredModel, ...deps }) as Express;
+  // No real model calls from tests unless a test injects one: the support check is off unless given.
+  return createApp({ db, config: testConfig(overrides), embedder: testEmbedder(), answerModel: unconfiguredModel, supportChecker: null, ...deps }) as Express;
 }
 
 // Meets every sign-up rule (upper, lower, number, symbol, length, not common).
