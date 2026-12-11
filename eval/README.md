@@ -27,7 +27,7 @@ Every expected answer is a fact planted at a known page (`PLANTED` in `generate.
 
 The plan also called for a real public-domain government PDF. It isn't included: fetching a file from the internet into the repo needs the owner's go-ahead. Generated documents keep the eval reproducible and licence-free.
 
-## Questions (`questions.json`, 31 + 10)
+## Questions (`questions.json`, 31 + 10 + 10)
 
 They cover:
 - exact figures from tables, including one on the second page of a multi-page table;
@@ -39,6 +39,8 @@ They cover:
 - near-misses (same company, missing fact) and off-topic questions.
 
 Ten more questions (T01–T10) are *tempting*: each invites an overstated answer (false premise, dropped hedge, widened scope, invented cause, wrong unit, another unit's figure). They fail if a claim's own text matches the question's `overstated` pattern; quotes don't count. They're reported separately, so the core numbers stay comparable with earlier runs. `EVAL_SHOW_CLAIMS=1` prints their claims for checking the patterns by eye.
+
+E01–E10 are about a real PDF, the *Economic Report of the President 2024* (`real-docs/`, public domain, pinned by sha256; D46). They're reported separately, and their pages are physical PDF pages. If the file is missing, the runner doesn't upload it and the E questions fail; if it doesn't match its hash, the run stops.
 
 A01–A02 ask about acronyms that are also English words (IT, US; D45). They count as core questions.
 

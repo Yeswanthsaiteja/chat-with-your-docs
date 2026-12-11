@@ -12,6 +12,7 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -46,6 +47,9 @@ const key = process.env.ANTHROPIC_API_KEY;
 const live = Boolean(key && key !== "your-key-here");
 // EVAL_SHOW_CLAIMS=1 prints every claim of the tempting (T) questions, to check the overstatement patterns by eye.
 const showClaims = process.env.EVAL_SHOW_CLAIMS === "1";
+
+/** Economic Report of the President 2024, from govinfo.gov (eval/real-docs/README.md). */
+const REAL_PDF = { name: "ERP-2024.pdf", sha256: "2f8bf287fab050bc3213a0a53feac974c6a0b1862193c59d8530453555ff3aa1" };
 
 interface Question {
   id: string;
@@ -140,6 +144,14 @@ async function main() {
   // ---------------------------------------------------------------- ingest
   const t0 = Date.now();
   const { docs, reportPages } = generate();
+  // A real public-domain document (US government work), committed and pinned by hash (E questions).
+  const real = path.join(here, "real-docs", REAL_PDF.name);
+  if (existsSync(real)) {
+    const bytes = readFileSync(real);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    if (sha !== REAL_PDF.sha256) throw new Error(`${REAL_PDF.name} does not match its pinned sha256`);
+    docs.push({ name: REAL_PDF.name, bytes });
+  }
   const ids = new Map<string, string>();
   const deps = { db, blobs, config, processor: createIngestProcessor({ embedder }), workerId: "eval" };
   for (const d of docs) {
@@ -299,7 +311,8 @@ function quantile(xs: number[], p: number) {
 
 function writeReport(rows: Row[], meta: { live: boolean; supportCheck: boolean; billedTokens: number; model: string; ingestS: number; reportPages: number; topK: number; minCos: number }) {
   // The core metrics cover the original 29 questions, so runs stay comparable; the tempting ones are reported apart.
-  const core = rows.filter((r) => !r.q.overstated);
+  const core = rows.filter((r) => !r.q.overstated && !r.q.id.startsWith("E"));
+  const realRows = rows.filter((r) => r.q.id.startsWith("E"));
   const ans = core.filter((r) => r.q.expect === "answer");
   const nf = core.filter((r) => r.q.expect === "not_found");
   const lines: string[] = [];
@@ -319,6 +332,11 @@ function writeReport(rows: Row[], meta: { live: boolean; supportCheck: boolean; 
     lines.push(`| not-found recall (unanswerable → "not found") | ${pct(nf.filter((r) => r.status === "not_found").length, nf.length)} |`);
     lines.push(`| not-found precision (of "not found" replies, how many were right) | ${pct(predNf.filter((r) => r.q.expect === "not_found").length, predNf.length)} |`);
     lines.push(`| answers containing injected/forbidden text | ${rows.filter((r) => r.leak).length} |`);
+    if (realRows.length) {
+      const ra = realRows.filter((r) => r.q.expect === "answer");
+      lines.push(`| real PDF (E questions): passed | ${pct(realRows.filter((r) => r.pass).length, realRows.length)} |`);
+      lines.push(`| real PDF: expected passage retrieved / answered correctly | ${pct(ra.filter((r) => r.retrievalHit).length, ra.length)} / ${pct(ra.filter((r) => r.pass).length, ra.length)} |`);
+    }
     const tempting = rows.filter((r) => r.q.overstated);
     if (tempting.length) {
       lines.push(`| tempting questions passed (T01-T10: no overstated claim, and the expected facts where required) | ${pct(tempting.filter((r) => r.pass).length, tempting.length)} |`);

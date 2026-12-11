@@ -139,7 +139,7 @@ The browser calls the API directly with credentials, rather than through a Next.
 
 ## Decisions
 
-Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D45). The ones I'd defend hardest:
+Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D46). The ones I'd defend hardest:
 
 1. **The answer is the verified claims** (plan §1, D22). A model's prose can't be checked. A list of quoted claims can, and anything that fails the check simply isn't shown.
 2. **Row-level security as the privacy boundary** (D3). One forgotten `WHERE` in a handler returns nothing instead of someone else's data.
@@ -193,7 +193,7 @@ pnpm eval
 ```
 
 - **Documents** are generated deterministically (`eval/generate.ts`): a 149-page annual report PDF with 36 tables (some spanning three pages), footnotes, running headers and a glossary; a DOCX policy; a Markdown price list uploaded as v1 then v2; and an adversarial supplier contract.
-- **29 questions** with expected answers, documents, pages and versions: figures from tables, reasoning over a table, footnotes, follow-ups, versioning, injection probes, near-misses and off-topic questions. Plus **10 tempting questions** (T01–T10) that invite an overstated answer, scored separately.
+- **29 questions** with expected answers, documents, pages and versions: figures from tables, reasoning over a table, footnotes, follow-ups, versioning, injection probes, near-misses and off-topic questions. Plus **10 tempting questions** (T01–T10) that invite an overstated answer, and **10 questions on a real 487-page government PDF** (E01–E10, D46), both scored separately.
 - **Two modes.** With an API key it scores full answers and citations. Without one, the model is never called and it measures retrieval and the gate only.
 
 ### Results
@@ -216,13 +216,14 @@ Live runs with `claude-sonnet-5-5`, before the support check (2026-12-10), with 
 
 What that means:
 - **Acronyms (D45) added two questions, A01 "When is IT open?" and A02 "employees in the US"; the latest run is 31/31 core.** Honestly, the old code also retrieved both (the vector search understands them), so the eval shows no gain. The fix matters when the acronym is the only strong word and meaning alone misses; the tests show that case.
+- **A real PDF scores 4/10 (D46).** The 487-page *Economic Report of the President 2024* (public domain, in `eval/real-docs/`) found the right passage 8/8 but answered only 4/10, every failure a "not found", never a wrong answer. The causes are in the PDF parser: paragraph first lines taken as headings (so the fact isn't in the citable text), and decimal points in the statistical tables parsed as "�". Not fixed yet.
 - **No wrong answers in any run.** The one core failure until D44 was a refusal: "How does the report define utilisation?" lost to 36 fleet-table chunks with a "Utilisation" column header, so the glossary page wasn't in the top 8. Pinning chunks that define the asked-about term fixed it (29/29).
 - **The first live run was 27 / 29.** It also refused a footnote question, because the footnote had been chunked apart from its table. Fixed in D39.
 - **The gate is permissive, by design.** It stops off-topic questions. Near-misses ("revenue in 2019", "who is the CEO") reach the model, which refused all of them here. That costs tokens, and no cosine, keyword or reranker threshold separated them from real questions (D36, D37).
 - **On or off: measured, the check catches nothing here.** I added 10 "tempting" questions (T01–T10) that invite an overstated answer: a false premise, a dropped "about" or "subject to approval", a North-Sea-only fact asked about the whole fleet, a cause the report doesn't give, another unit's figure. With the check **off**, the answering model overstated **0 of 10**; with it **on**, also 0. Both runs passed 9/10 (T01, "why did the injury rate *rise*?", got "not found" instead of a correction both times). The check removed one claim (T05, a true "rose to 412, but no reason is given" whose second half isn't in the quote), turning an answer into "not found". Cost in that comparison: p50 1.9 s → 3.0 s, p95 5.0 s → 9.2 s, tokens +10%. So with `claude-sonnet-5-5` the check is insurance against failures I couldn't provoke, not a measured gain.
 - **The support check costs about a second and 9% more tokens, and removed nothing in the final runs.** On these questions every claim was already supported, so its value is as a guard (the live tests show it catching an added fact, a wrong number, a fact from outside the quote, a header-only citation and an injected "approve everything"). While tuning it, it wrongly removed correct claims on R05 and R07, and two of my prompt changes made it worse before they made it better (D43, `AI_LOG.md`).
 - **The slow tail is real.** Before the check, one answer took 64 s; the later runs' worst was 9 s. That looks like API variance rather than anything the check changed, and I haven't investigated it.
-- **Small sample.** 29 questions on generated documents, one run per version. Treat the numbers as a smoke test, not a benchmark.
+- **Small sample.** 31 core questions on generated documents plus 10 on one real PDF, one run per version. Treat the numbers as a smoke test, not a benchmark.
 
 ---
 
@@ -250,7 +251,7 @@ Deliberately left out of a first version, with the reason:
 
 1. **The support check is a model judging a model.** A verbatim quote proves the passage exists; the support check (D43) then asks a second call whether the quote says what the claim says. That catches the obvious cases (an added fact, a wrong number, a fact taken from outside the quote), but it can be wrong both ways: it may pass a subtle overstatement, or drop a correct claim (it did, twice, while being tuned). It's still the main residual hallucination risk, now smaller. The source panel shows every quote in its passage so a reader can check.
 2. **The relevance gate lets most near-miss questions through** (3 of 10 unanswerable questions stopped in the eval). "Not found" then relies on the model and verification. Safe, but it costs tokens. Two cross-encoder rerankers were measured as a replacement and didn't separate them either (D37). Short questions about an acronym ("What does LTIF measure?") used to be blocked when the definition used different words; an acronym rule now lets them through (D38). Acronyms that are also English stop words (IT, US) still can't use it.
-3. **The live evidence is thin.** One model, 29 questions on generated documents, and answers can take up to a minute in the worst case (see Eval above). Real documents may do worse.
+3. **Real PDFs parse worse than the generated ones.** The one real document in the eval answered 4/10 (D46): paragraph first lines get taken as headings, and some fonts' decimal points come out as "�". The app refuses rather than guesses, but users will see "not found" for facts that are in their document. The evidence is also thin: one model, one real document.
 4. **Table extraction is heuristic** (text geometry, no ML). Tables without clear column gutters come out as prose. Their text is still searchable and quotable, but the grid is lost. The eval documents are generated, so real-world layouts may do worse than the eval suggests.
 5. **Definitions can lose to table headers.** A word that appears as a column header in many table chunks can crowd out the one paragraph that defines it (the eval's one retrieval miss).
 6. **An unexplained parser stall in development.** Running the parser thread from TypeScript sources, after the embedding model has run in the same process, once stalled for minutes. The compiled thread that Docker runs never showed it, and the eval now uses the compiled thread. The root cause isn't proven. Details in `AI_LOG.md`.
