@@ -74,13 +74,23 @@ export function exactTokens(q: string): string[] {
  * codes (exactTokens), not acronyms. English stop words ("US") drop out in SQL.
  */
 export function acronyms(q: string): string {
+  return acronymList(q).join(" ");
+}
+
+/**
+ * The same acronyms as a list. In SQL each one must appear in a chunk *in capitals*
+ * (D45): Postgres's English search drops IT, OR, AS as stop words and stores US as the
+ * pronoun "us", so the index alone can't tell "the IT desk" from "it is". Tokens are
+ * [A-Z]{2,10}, so they're safe inside the word-boundary regex.
+ */
+export function acronymList(q: string): string[] {
   const out = new Set<string>();
   for (const raw of q.normalize("NFKC").split(/\s+/)) {
     if (/\d/.test(raw)) continue; // a code like SKU-0137, not an acronym
     const t = raw.replace(/^[^\p{L}]+|(?:['’]s)?[^\p{L}]*$/gu, "");
     if (/^[A-Z]{2,10}$/.test(t)) out.add(t);
   }
-  return [...out].slice(0, 8).join(" ");
+  return [...out].slice(0, 8);
 }
 
 /**
@@ -161,10 +171,12 @@ export async function retrieve(
   opts: RetrievalOptions,
 ): Promise<RetrievalResult> {
   const qvec = toVectorLiteral(await embedder.embedQuery(query));
-  const orText = orQueryText(query);
+  const acronymTerms = acronymList(query);
+  // Acronyms leave the case-insensitive OR query: there "US" would match the pronoun "us" in
+  // every chunk. They're matched in capitals through the acros CTE instead (D45).
+  const orText = orQueryText(acronymTerms.length ? query.replace(new RegExp(String.raw`\b(?:${acronymTerms.join("|")})\b`, "g"), " ") : query);
   const codes = exactTokens(query);
   const otherText = wordsOutsideCodes(query);
-  const acronymText = acronyms(query);
   const defTerm = definitionTerm(query);
   const defPattern = defTerm ? definitionPattern(defTerm) : null;
   const docFilter = opts.documentIds ? sql`and v.document_id = any(${opts.documentIds}::uuid[])` : sql``;
@@ -203,10 +215,14 @@ export async function retrieve(
              plainto_tsquery('english', ${query}) as all_en,
              -- Empty when the question has no words besides its codes (or only stop words): numnode = 0.
              to_tsquery('english', ${otherText}) as other_en,
-             plainto_tsquery('english', ${acronymText}) as acro_en,
              plainto_tsquery('english', ${defTerm ?? ""}) as def_en
     ),
     codes as (select phraseto_tsquery('simple', t) as cq from unnest(${codes}::text[]) as t),
+    -- Acronyms (D38, D45): found through the 'simple' index, then confirmed in capitals.
+    acros as (
+      select plainto_tsquery('simple', t) as aq, '\\m' || t || '\\M' as re
+      from unnest(${acronymTerms}::text[]) as t
+    ),
     live as (
       select v.id from document_versions v
       where v.user_id = ${userId} and v.retired_at is null and v.status = 'ready' ${docFilter}
@@ -220,15 +236,18 @@ export async function retrieve(
     ),
     lex as materialized (
       select c.id,
-             ts_rank_cd(c.tsv, q.any_en) + (select count(*) from codes where c.tsv_simple @@ codes.cq) as lr,
+             ts_rank_cd(c.tsv, q.any_en) + (select count(*) from codes where c.tsv_simple @@ codes.cq)
+               + (select count(*) from acros where c.tsv_simple @@ acros.aq and c.content ~ acros.re) as lr,
              (numnode(q.all_en) > 0 and c.tsv @@ q.all_en) as all_terms,
              (exists (select 1 from codes)
                and not exists (select 1 from codes where not c.tsv_simple @@ codes.cq)
                and (numnode(q.other_en) = 0 or c.tsv @@ q.other_en)) as all_codes,
-             (numnode(q.acro_en) > 0 and c.tsv @@ q.acro_en) as all_acronyms
+             (exists (select 1 from acros)
+               and not exists (select 1 from acros where not (c.tsv_simple @@ acros.aq and c.content ~ acros.re))) as all_acronyms
       from chunks c, q
       where c.user_id = ${userId} and c.version_id in (select id from live)
-        and (c.tsv @@ q.any_en or exists (select 1 from codes where c.tsv_simple @@ codes.cq))
+        and (c.tsv @@ q.any_en or exists (select 1 from codes where c.tsv_simple @@ codes.cq)
+             or exists (select 1 from acros where c.tsv_simple @@ acros.aq and c.content ~ acros.re))
       order by lr desc
       limit ${opts.candidates}
     ),

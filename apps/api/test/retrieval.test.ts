@@ -178,6 +178,7 @@ describe("query sanitising", () => {
   it("finds acronyms, but not codes, capitalised words or single letters", () => {
     expect(acronyms("What does LTIF measure, and is EBITDA's margin in the KPI?")).toBe("LTIF EBITDA KPI");
     expect(acronyms("What was Q4 revenue for SKU-0137 in Bergen? I ask.")).toBe("");
+    expect(acronyms("Who runs IT in the US?")).toBe("IT US");
   });
 });
 
@@ -267,6 +268,67 @@ describe("definition question parsing", () => {
     const p = definitionPattern("a.b|c (x)");
     expect(p).toContain("a\\.b\\|c\\s+\\(x\\)");
     expect(new RegExp(p.replace(/\\n/g, "\n"), "i").test("Note.\nA.b|c (x): something")).toBe(true);
+  });
+});
+
+// D45: acronyms that are also English words. "IT" is a stop word to Postgres's English search
+// and "US" is stored as the pronoun "us", so they're matched in capitals only.
+const OFFICE_MD = [
+  "# Office guide",
+  "## Weather",
+  "It rains often in Bergen, and it is usually windy in autumn. Tell us if it floods, or if the car park is closed as a result.",
+  "## Support",
+  "The IT service desk resets passwords and issues laptops within five working days.",
+  "## Locations",
+  "Our US office is in Houston and employs 214 people.",
+].join("\n\n");
+
+describe("acronyms that are also English words", () => {
+  let db: Db;
+  let owner: Db;
+  let blobDir: string;
+  let dan: TestUser;
+  const embedder = testEmbedder();
+  const search = (q: string) => withUser(db, dan.id, (tx) => retrieve(tx, dan.id, q, embedder, OPTS));
+
+  beforeAll(async () => {
+    db = appDb();
+    owner = ownerDb();
+    blobDir = await tempBlobDir();
+    const app = makeApp(db, { BLOB_DIR: blobDir });
+    dan = await signUp(app);
+    await upload(dan, "office.md", OFFICE_MD);
+    const deps = { db, blobs: new LocalBlobStore(blobDir), config: testConfig({ BLOB_DIR: blobDir }), processor: createIngestProcessor({ embedder }), workerId: "t" };
+    while (await runOneJob(deps));
+  }, 120_000);
+  afterAll(async () => {
+    await db.destroy();
+    await owner.destroy();
+    await rm(blobDir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["Who runs IT?", "IT service desk"],
+    ["How many people work in the US?", "US office"],
+  ])("finds %s through the lexical arm, in capitals only", async (q, want) => {
+    const r = await search(q);
+    expect(r.gate.passed).toBe(true);
+    const lexical = r.chunks.filter((c) => c.lexRank !== null);
+    expect(lexical[0]!.content).toContain(want);
+    // The weather paragraph ("it", "us", "or", "as") never matches lexically on the acronym alone.
+    for (const c of lexical.filter((x) => x.content.includes("rains often"))) expect(c.content).toMatch(/\b(IT|US)\b/);
+  });
+
+  it("an acronym the documents only have in lower case doesn't open the gate", async () => {
+    const r = await search("Who staffs the OR?");
+    expect(r.gate.reason).not.toBe("lexical_acronyms");
+    expect(r.chunks.filter((c) => c.lexRank !== null && c.content.includes("rains often"))).toEqual([]);
+  });
+
+  it("opens the gate on a stop-word acronym written in capitals", async () => {
+    const r = await withUser(db, dan.id, (tx) => retrieve(tx, dan.id, "IT?", embedder, { ...OPTS, minCosine: 0.99 }));
+    expect(r.gate).toMatchObject({ passed: true, reason: "lexical_acronyms" });
+    expect(r.chunks[0]!.content).toContain("IT service desk");
   });
 });
 
