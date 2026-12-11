@@ -613,3 +613,20 @@ The D48 polish was too subtle to notice, so the interface got a stronger identit
   - Badges for documents still processing get a light sweep.
 - **Reduced motion:** everything stops. The pointer script doesn't run, and the demo shows its finished frame (its keyframes end faded out, so it skips them rather than clamping them). This was measured in headless Chrome: with reduce on, no animation on the sign-in page lasts over 0.01 ms and every demo step is visible; with it off, 15 animations run.
 
+## D51. Repairing a period glyph with no Unicode mapping
+
+The Economic Report's statistical appendix (pages 413–486) uses a table font whose period glyph has no Unicode mapping. pdfjs returns U+FFFD for it: 63,851 "�" in all, as both decimal points ("1�6" for 1.6) and dot leaders (runs of "�" between a row label and its numbers). pdfjs's own character maps don't help; the mapping isn't in the file.
+
+**Rule (`repairUnmappedPeriods` in `pdf.ts`):** on each page, a font's "�" becomes "." only when the evidence says that glyph is the period:
+- the font has a dot leader on that page (3+ "�" in a row; leaders are periods), and
+- the font has no real "." on the page (if "." is mapped, "�" is some other glyph).
+
+Every other "�" is left as it is, because a guessed character can make a wrong number ("1�234" as "1.234"), which is worse than an unknown. Before writing the rule I checked the risky case on the real file: the commas in these tables are mapped (18,797 real commas between digits), and no "�" sits in a thousands position. The repaired leader items are dropped, since they're layout filler.
+
+**Measured:**
+- Parse: 0 "�" left (from 63,851). Table B–61's Canada row now reads `… | 5.0 | 3.8 | …`. Chunks went from 2,059 to 2,197, because without the leaders more table regions split into their own chunks.
+- Live eval: real PDF 8/10 (from 7/10), core still 31/31, overall 48/51. E01 now passes.
+- E08 (Canada's 2022 growth, Table B–61) still fails: the numbers are now correct in the chunk, but retrieval doesn't bring that chunk up. One table chunk among about 1,200 is hard to find from "Canada" plus "growth".
+- E05 still fails on the support check's strictness (D47).
+- Ingestion of the eval set took 187 s (from 119 s), from the extra table chunks to embed.
+
