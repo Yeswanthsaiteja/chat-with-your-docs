@@ -2,10 +2,19 @@ import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { sql } from "kysely";
 import { rateLimit } from "express-rate-limit";
-import { ChangePasswordRequest, DeleteAccountRequest, LoginRequest, passwordContainsEmail, SignupRequest, type AuthResponse } from "@app/shared";
+import {
+  ChangePasswordRequest,
+  DeleteAccountRequest,
+  LoginRequest,
+  passwordContainsEmail,
+  SignupRequest,
+  type AuthResponse,
+  type SessionsResponse,
+} from "@app/shared";
 import { requireAuth, currentUserId } from "../auth/middleware.js";
 import { hashPassword, verifyPassword } from "../auth/passwords.js";
-import { createSession, hashToken, revokeOtherSessions, userIdForToken } from "../auth/sessions.js";
+import { deviceLabel } from "../auth/device.js";
+import { createSession, hashToken, listSessions, revokeOtherSessions, userIdForToken } from "../auth/sessions.js";
 import type { Config } from "../config.js";
 import { withUser, type Db } from "../db/client.js";
 import { deleteAccount } from "../documents/delete.js";
@@ -13,9 +22,9 @@ import { drainBlobDeletions } from "../jobs/runner.js";
 import { logger } from "../logger.js";
 import type { BlobStore } from "../storage/blobStore.js";
 import { readCookie, SESSION_COOKIE, sessionCookieOptions } from "../http/cookies.js";
-import { HttpError, unauthorized } from "../http/errors.js";
+import { HttpError, notFound, unauthorized } from "../http/errors.js";
 import { authLimiters } from "../http/rateLimit.js";
-import { parse } from "../http/validate.js";
+import { idParam, parse } from "../http/validate.js";
 
 const INVALID_LOGIN = () => new HttpError(401, "invalid_credentials", "Invalid email or password");
 const EMAIL_TAKEN = () => new HttpError(409, "email_taken", "An account with this email already exists");
@@ -42,7 +51,7 @@ export function authRouter(db: Db, config: Config, blobs: BlobStore): Router {
     try {
       token = await withUser(db, userId, async (tx) => {
         await tx.insertInto("users").values({ id: userId, email: body.email, password_hash: passwordHash }).execute();
-        return createSession(tx, userId, config, body.remember);
+        return createSession(tx, userId, config, body.remember, deviceLabel(req.get("user-agent")));
       });
     } catch (err) {
       // Lost a race with a concurrent signup for the same email.
@@ -65,7 +74,7 @@ export function authRouter(db: Db, config: Config, blobs: BlobStore): Router {
     const ok = await verifyPassword(found?.password_hash, body.password);
     if (!found || !ok) throw INVALID_LOGIN();
 
-    const token = await withUser(db, found.id, (tx) => createSession(tx, found.id, config, body.remember));
+    const token = await withUser(db, found.id, (tx) => createSession(tx, found.id, config, body.remember, deviceLabel(req.get("user-agent"))));
     res.cookie(SESSION_COOKIE, token, sessionCookieOptions(config, body.remember));
     const out: AuthResponse = { user: { id: found.id, email: body.email } };
     res.json(out);
@@ -147,6 +156,45 @@ export function authRouter(db: Db, config: Config, blobs: BlobStore): Router {
     if (!user) throw unauthorized();
     const out: AuthResponse = { user };
     res.json(out);
+  });
+
+  /** Every browser this account is signed in on. */
+  r.get("/sessions", requireAuth(db, config), async (req, res) => {
+    const userId = currentUserId(req);
+    const rows = await withUser(db, userId, (tx) => listSessions(tx, userId, readCookie(req, SESSION_COOKIE)));
+    const out: SessionsResponse = {
+      sessions: rows.map((s) => ({
+        id: s.id,
+        device: s.device,
+        remember: s.remember,
+        createdAt: s.created_at.toISOString(),
+        lastSeenAt: s.last_seen_at.toISOString(),
+        current: s.current,
+      })),
+    };
+    res.json(out);
+  });
+
+  /** Signs out every other browser; this one stays signed in. */
+  r.delete("/sessions", requireAuth(db, config), async (req, res) => {
+    const userId = currentUserId(req);
+    await withUser(db, userId, (tx) => revokeOtherSessions(tx, userId, readCookie(req, SESSION_COOKIE)));
+    logger.info("other sessions revoked");
+    res.status(204).end();
+  });
+
+  /** Signs out one browser. Someone else's session id is a 404, like any other id. */
+  r.delete("/sessions/:id", requireAuth(db, config), async (req, res) => {
+    const userId = currentUserId(req);
+    const id = idParam(req.params.id);
+    const token = readCookie(req, SESSION_COOKIE);
+    const removed = await withUser(db, userId, (tx) =>
+      tx.deleteFrom("sessions").where("id", "=", id).where("user_id", "=", userId).returning("token_hash").executeTakeFirst(),
+    );
+    if (!removed) throw notFound();
+    // Ending your own session from the list is a sign-out.
+    if (token && removed.token_hash.equals(hashToken(token))) res.clearCookie(SESSION_COOKIE, clearOpts);
+    res.status(204).end();
   });
 
   return r;

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { UserDto } from "@app/shared";
+import { ActiveSessions } from "@/components/ActiveSessions";
 import { ChangePasswordForm } from "@/components/ChangePasswordForm";
 import { DeleteAccountForm } from "@/components/DeleteAccountForm";
 import { apiFetch } from "@/lib/api";
@@ -11,6 +12,8 @@ import { apiFetch } from "@/lib/api";
 export default function SettingsPage() {
   const router = useRouter();
   const [user, setUser] = useState<UserDto | null>(null);
+  // Bumped after a password change, which signs out other browsers, so the list reloads.
+  const [sessionsKey, setSessionsKey] = useState(0);
 
   useEffect(() => {
     document.title = "Settings · DocChat";
@@ -37,7 +40,11 @@ export default function SettingsPage() {
       </section>
       <section className="space-y-3 rounded-lg border border-zinc-200 p-4">
         <h2 className="font-medium">Change password</h2>
-        <ChangePasswordForm email={user.email} />
+        <ChangePasswordForm email={user.email} onChanged={() => setSessionsKey((k) => k + 1)} />
+      </section>
+      <section className="space-y-3 rounded-lg border border-zinc-200 p-4">
+        <h2 className="font-medium">Where you&apos;re signed in</h2>
+        <ActiveSessions key={sessionsKey} onSignedOut={() => router.replace("/login")} />
       </section>
       <section className="space-y-3 rounded-lg border border-red-200 p-4">
         <h2 className="font-medium text-red-700">Delete account</h2>

@@ -120,6 +120,24 @@ export type UserDto = z.infer<typeof UserDto>;
 export const AuthResponse = z.object({ user: UserDto });
 export type AuthResponse = z.infer<typeof AuthResponse>;
 
+/** One signed-in browser, for Settings → Where you're signed in. */
+export interface SessionDto {
+  id: string;
+  /** "Chrome on macOS", or null when the browser couldn't be recognised. */
+  device: string | null;
+  /** "Keep me signed in" was ticked. */
+  remember: boolean;
+  createdAt: string;
+  /** Updated at most once a minute (or an hour for remembered sessions), so it's approximate. */
+  lastSeenAt: string;
+  /** The session making this request. */
+  current: boolean;
+}
+
+export interface SessionsResponse {
+  sessions: SessionDto[];
+}
+
 // ------------------------------------------------------------------ documents
 
 export const VERSION_STATUSES = ["queued", "processing", "ready", "failed", "unsupported"] as const;

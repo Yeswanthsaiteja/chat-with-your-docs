@@ -20,11 +20,17 @@ export function sessionLifetimeMs(ttl: SessionTtl, remember: boolean): number {
 }
 
 /** Inserts a session for the user whose RLS context `tx` carries. */
-export async function createSession(tx: Tx, userId: string, ttl: SessionTtl, remember: boolean): Promise<string> {
+export async function createSession(
+  tx: Tx,
+  userId: string,
+  ttl: SessionTtl,
+  remember: boolean,
+  device: string | null = null,
+): Promise<string> {
   const token = newSessionToken();
   await tx
     .insertInto("sessions")
-    .values({ user_id: userId, token_hash: hashToken(token), remember, expires_at: new Date(Date.now() + sessionLifetimeMs(ttl, remember)) })
+    .values({ user_id: userId, token_hash: hashToken(token), remember, device, expires_at: new Date(Date.now() + sessionLifetimeMs(ttl, remember)) })
     .execute();
   // Opportunistic cleanup of this user's expired sessions.
   await tx.deleteFrom("sessions").where("user_id", "=", userId).where("expires_at", "<", new Date()).execute();
@@ -65,4 +71,28 @@ export async function revokeOtherSessions(tx: Tx, userId: string, keepToken: str
   let q = tx.deleteFrom("sessions").where("user_id", "=", userId);
   if (keepToken) q = q.where("token_hash", "!=", hashToken(keepToken));
   await q.execute();
+}
+
+export interface SessionRow {
+  id: string;
+  device: string | null;
+  remember: boolean;
+  created_at: Date;
+  last_seen_at: Date;
+  current: boolean;
+}
+
+/** The user's live sessions, newest activity first, flagging the one making the request. */
+export async function listSessions(tx: Tx, userId: string, currentToken: string | undefined): Promise<SessionRow[]> {
+  const current = currentToken ? hashToken(currentToken) : null;
+  return tx
+    .selectFrom("sessions")
+    .select(["id", "device", "remember", "created_at", "last_seen_at"])
+    .select(sql<boolean>`token_hash = ${current}`.as("current"))
+    .where("user_id", "=", userId)
+    .where("expires_at", ">", sql<Date>`now()`)
+    .orderBy("last_seen_at", "desc")
+    .orderBy("created_at", "desc")
+    .execute()
+    .then((rows) => rows.map((r) => ({ ...r, current: r.current === true })));
 }

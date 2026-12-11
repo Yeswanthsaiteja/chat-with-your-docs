@@ -5,7 +5,7 @@ import { apiFetch, errorMessage } from "@/lib/api";
 import { MatchHint, newPasswordError, PasswordChecklist, PasswordInput } from "./PasswordFields";
 
 /** Change password: needs the current one; the API then signs out every other session. */
-export function ChangePasswordForm({ email }: { email: string }) {
+export function ChangePasswordForm({ email, onChanged }: { email: string; onChanged?: () => void }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -32,6 +32,7 @@ export function ChangePasswordForm({ email }: { email: string }) {
         setNext("");
         setConfirm("");
         setDone(true);
+        onChanged?.();
         return;
       }
       setError(await errorMessage(res));

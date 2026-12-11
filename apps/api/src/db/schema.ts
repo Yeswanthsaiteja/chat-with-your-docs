@@ -23,6 +23,8 @@ export interface SessionsTable {
   last_seen_at: GeneratedTs;
   expires_at: Timestamp;
   remember: Generated<boolean>;
+  /** "Chrome on macOS"; see auth/device.ts. */
+  device: string | null;
 }
 
 export interface DocumentsTable {
