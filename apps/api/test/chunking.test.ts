@@ -98,6 +98,37 @@ describe("chunking", () => {
     ]);
   });
 
+  // D47: the Economic Report of the President puts the units and header fragments between the
+  // caption and the grid. They belong to the table: "[Percent change]" is what the numbers mean.
+  it("takes a caption a few short lines above the table, with the lines in between", () => {
+    const chunks = chunkBlocks(
+      [
+        { type: "paragraph", text: "Some prose before, long enough to be a normal paragraph of the report.", page: 1 },
+        { type: "paragraph", text: "Table B–61. Growth rates in real gross domestic product by area and country", page: 1 },
+        { type: "paragraph", text: "[Percent change]", page: 1 },
+        { type: "paragraph", text: "2005– 2014", page: 1 },
+        { type: "table", rows: [["Area", "2022"], ["Canada", "3.8"]], page: 1, pageEnd: 1 },
+      ],
+      opts,
+    );
+    expect(chunks.map((c) => [c.kind, c.content])).toEqual([
+      ["text", "Some prose before, long enough to be a normal paragraph of the report."],
+      ["table", "Table B–61. Growth rates in real gross domestic product by area and country\n\n[Percent change]\n\n2005– 2014\n\n| Area | 2022 |\n| --- | --- |\n| Canada | 3.8 |"],
+    ]);
+  });
+
+  it("doesn't reach past ordinary prose for a caption", () => {
+    const chunks = chunkBlocks(
+      [
+        { type: "paragraph", text: "Table 2 shows the fees.", page: 1 },
+        { type: "paragraph", text: "This sentence is ordinary prose between them and must stay in the text, as it is not part of any caption at all.".repeat(2), page: 1 },
+        { type: "table", rows: [["Plan", "Fee"], ["Basic", "$10"]], page: 1, pageEnd: 1 },
+      ],
+      opts,
+    );
+    expect(chunks.find((c) => c.kind === "table")!.content.startsWith("| Plan | Fee |")).toBe(true);
+  });
+
   it("splits a large table by rows and repeats the header (and caption) in every part", async () => {
     const { blocks } = await parsePdf(new Uint8Array(makeLongTablePdf(150)), { maxPages: 50 });
     const withCaption: Block[] = [{ type: "paragraph", text: "Table 9: Inventory", page: 1 }, ...blocks];

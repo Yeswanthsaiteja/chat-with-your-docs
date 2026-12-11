@@ -332,3 +332,42 @@ describe("acronyms that are also English words", () => {
   });
 });
 
+// D47: one chunk holding the question's acronym must not be outvoted by many chunks that are
+// merely similar in meaning (the eval's R09 after a 487-page report joined the index).
+describe("exact matches against a crowd of similar chunks", () => {
+  let db: Db;
+  let owner: Db;
+  let blobDir: string;
+  let erin: TestUser;
+  const embedder = testEmbedder();
+
+  beforeAll(async () => {
+    db = appDb();
+    owner = ownerDb();
+    blobDir = await tempBlobDir();
+    const app = makeApp(db, { BLOB_DIR: blobDir });
+    erin = await signUp(app);
+    const crowd = Array.from(
+      { length: 40 },
+      (_, i) => `## Outlook ${i + 1}\n\nThe group targets a higher operating margin over the medium term in region ${i + 1}, and by the end of the plan period margins should improve as costs fall and prices hold.`,
+    ).join("\n\n");
+    await upload(erin, "outlook.md", `# Outlook\n\n${crowd}`);
+    await upload(erin, "letter.md", "# Key figures\n\n## Annex 4\n\nEBITDA 17 % (2027). Fleet 212. Ports 9.");
+    const deps = { db, blobs: new LocalBlobStore(blobDir), config: testConfig({ BLOB_DIR: blobDir }), processor: createIngestProcessor({ embedder }), workerId: "t" };
+    while (await runOneJob(deps));
+  }, 120_000);
+  afterAll(async () => {
+    await db.destroy();
+    await owner.destroy();
+    await rm(blobDir, { recursive: true, force: true });
+  });
+
+  it("ranks the only chunk with the question's acronym first", async () => {
+    const r = await withUser(db, erin.id, (tx) =>
+      retrieve(tx, erin.id, "What EBITDA margin does the group target, and by when?", embedder, { ...OPTS, candidates: 6, topK: 1 }),
+    );
+    // A crowd chunk ranks high in both the vector and the word list; the exact match wins anyway.
+    expect(r.chunks[0]!.content).toContain("EBITDA 17 %");
+  });
+});
+

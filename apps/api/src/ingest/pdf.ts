@@ -88,8 +88,16 @@ export async function parsePdf(data: Uint8Array, opts: PdfOptions): Promise<Pars
   }
 }
 
-/** The font size carrying the most characters is the body size. */
-function weightedBodySize(lines: Line[]): number {
+/**
+ * The font size carrying the most characters is the body size. Only single-segment lines
+ * (prose) count: a table row splits into one segment per cell, and dense small-print tables
+ * can outweigh the prose. In the Economic Report of the President, 6.5pt statistical tables
+ * won, every 11pt prose line looked 15% larger than "body", and lines not ending in
+ * punctuation became headings (D47). A document with no prose falls back to all lines.
+ */
+function weightedBodySize(all: Line[]): number {
+  const prose = all.filter((l) => l.segments.length === 1);
+  const lines = prose.length > 0 ? prose : all;
   const bySize = new Map<number, number>();
   for (const l of lines) {
     const k = Math.round(l.size * 2) / 2;

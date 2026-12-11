@@ -108,6 +108,31 @@ describe("PDF parsing", () => {
     ]);
   });
 
+  // D47: in the Economic Report of the President, 74 pages of 6.5pt statistical tables carried
+  // more characters than the 11pt prose, so 6.5pt became the "body size" and every prose line
+  // not ending in punctuation looked like a larger short line, a heading. Its text then left the
+  // citable chunk content.
+  it("takes the body size from prose, not from dense small-print tables", async () => {
+    const table = (page: number): PdfText[] =>
+      Array.from({ length: 45 }, (_, r) =>
+        [72, 150, 230, 310, 390, 470].map((x, c) => ({ x, y: 740 - r * 15, size: 6.5, text: c === 0 ? `${1970 + r + page}` : `${(r * 7 + c * 13 + page) % 97}.${c}` })),
+      ).flat();
+    const prose: PdfText[] = [
+      { x: 72, y: 720, size: 16, text: "Full Employment" },
+      ...[
+        "Unemployment rates in the late 2010s stayed between",
+        "3.5 to 4 percent and did not create inflationary pressures.",
+        "In other words, recent history shows that unemployment rates between 3.5",
+        "and 4 percent can be consistent with sustainable inflation in the long run and",
+        "allow the economy to enjoy the benefits of full employment.",
+      ].map((text, i) => ({ x: 72, y: 690 - i * 14, size: 10.75, text })),
+    ];
+    const { blocks } = await pdf(makeLayoutPdf([prose, table(1), table(2), table(3)]));
+    expect(blocks.filter((b) => b.type === "heading").map((b) => (b as { text: string }).text)).toEqual(["Full Employment"]);
+    const paras = blocks.filter((b): b is Extract<Block, { type: "paragraph" }> => b.type === "paragraph").map((b) => b.text).join("\n");
+    expect(paras).toContain("In other words, recent history shows that unemployment rates between 3.5 and 4 percent can be consistent");
+  });
+
   it("re-joins words hyphenated across lines", async () => {
     const { blocks } = await pdf(
       makeLayoutPdf([

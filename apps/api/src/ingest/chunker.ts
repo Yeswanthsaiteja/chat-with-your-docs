@@ -183,12 +183,19 @@ export function chunkBlocks(blocks: Block[], opts: ChunkOptions): ChunkDraft[] {
 
   const addTable = (b: Extract<Block, { type: "table" }>) => {
     // A short preceding "Table 3: ..." line becomes the table's caption instead of dangling in a text chunk.
+    // Real reports often put one to three short lines between the caption and the grid (the
+    // units, "[Percent change]", or header fragments), so look a few paragraphs back for the
+    // "Table …" line and bring those lines along: they say what the numbers mean (D47).
     let caption: string | null = null;
-    const last = pieces[pieces.length - 1];
-    if (last && (last.sep === "\n\n" || pieces.length === 1) && last.text.length <= 200 && (CAPTION_RE.test(last.text) || last.text.endsWith(":"))) {
-      caption = last.text;
-      pieces.pop();
-      piecesTokens -= count(last.text);
+    const isWhole = (k: number) => pieces[k]!.sep === "\n\n" || k === 0;
+    for (let k = pieces.length - 1, seen = 0; k >= 0 && seen < 4 && isWhole(k) && pieces[k]!.text.length <= 200; k--, seen++) {
+      const t = pieces[k]!.text;
+      if (CAPTION_RE.test(t) || (k === pieces.length - 1 && t.endsWith(":"))) {
+        const taken = pieces.splice(k);
+        caption = taken.map((p) => p.text).join("\n\n");
+        piecesTokens -= taken.reduce((n, p) => n + count(p.text), 0);
+        break;
+      }
     }
     flushText(false);
 

@@ -264,6 +264,10 @@ export async function retrieve(
     ),
     rv as (select id, dist, row_number() over (order by dist) as r from vec),
     rl as (select id, all_terms, all_codes, all_acronyms, row_number() over (order by lr desc) as r from lex),
+    -- Exact arm (D47): chunks holding every acronym, or every figure/code, of the question (the
+    -- signals the gate trusts) get their own ranked list, so one distinctive exact match isn't
+    -- outvoted by dozens of chunks that are merely similar in both other arms.
+    rx as (select id, row_number() over (order by lr desc) as r from lex where all_codes or all_acronyms),
     fused as (
       select coalesce(rv.id, rl.id, d.id) as id,
              1 - rv.dist as cosine,
@@ -271,6 +275,7 @@ export async function retrieve(
              rl.r as lex_rank,
              d.id is not null as definition,
              coalesce(1.0 / (${opts.rrfK} + rv.r), 0) + coalesce(1.0 / (${opts.rrfK} + rl.r), 0)
+               + coalesce(1.0 / (${opts.rrfK} + rx.r), 0)
                + case when d.id is not null then 10 - d.r else 0 end as score,
              max(1 - rv.dist) over () as max_cosine,
              coalesce(bool_or(rl.all_terms) over (), false) as any_all_terms,
@@ -278,6 +283,7 @@ export async function retrieve(
              coalesce(bool_or(rl.all_acronyms) over (), false) as any_all_acronyms
       from rv full outer join rl on rv.id = rl.id
       full outer join defs d on d.id = coalesce(rv.id, rl.id)
+      left join rx on rx.id = rl.id
     )
     select f.id, f.cosine::float8 as cosine, f.vec_rank::int as vec_rank, f.lex_rank::int as lex_rank,
            f.score::float8 as score, f.definition, f.max_cosine::float8 as max_cosine, f.any_all_terms, f.any_all_codes, f.any_all_acronyms,
