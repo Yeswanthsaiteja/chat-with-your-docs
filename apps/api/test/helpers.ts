@@ -44,7 +44,8 @@ export function makeApp(db: Db, overrides: Partial<Config> = {}, deps: Partial<O
   return createApp({ db, config: testConfig(overrides), embedder: testEmbedder(), answerModel: unconfiguredModel, ...deps }) as Express;
 }
 
-export const PASSWORD = "correct horse battery staple";
+// Meets every sign-up rule (upper, lower, number, symbol, length, not common).
+export const PASSWORD = "Correct horse battery staple 7!";
 
 /** A signed-in user: a supertest agent that keeps the session cookie, plus the user's id and email. */
 export interface TestUser {

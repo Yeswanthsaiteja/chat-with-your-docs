@@ -106,3 +106,9 @@ A truthful record of places where the AI assistant (Claude Code) was wrong, was 
 - **What I did wrong:** new conversations got `updated_at` from Postgres (`DEFAULT now()`), but later updates used the app's `new Date()`. When the two clocks disagree, the conversation list is ordered wrongly.
 - **How it was caught:** a test that had always passed failed right after Docker Desktop was restarted. It passed again once the clocks agreed, so I reproduced it by faking the app clock one hour ahead rather than calling it a flake.
 - **Fix:** all conversation `updated_at` writes use the database's `now()`, with a regression test.
+
+## 2026-12-11: password strength bar used an inline style the CSP blocks
+
+- **What I did wrong:** the new strength bar set its width with a `style` attribute. The app's CSP allows styles only with a nonce, so the browser blocked it and the bar never filled. The tests and the typecheck couldn't catch it; I hadn't opened the page in a browser before calling the feature done. The checklist also showed "Not a common password" as met on an empty field.
+- **How it was caught:** the first browser check of sign-up showed a CSP violation in the console.
+- **Fix:** the bar uses fixed Tailwind width classes (`w-0` to `w-full`), and every checklist item stays unmet until something is typed.

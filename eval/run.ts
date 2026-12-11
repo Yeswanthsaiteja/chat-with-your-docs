@@ -109,7 +109,7 @@ async function main() {
   const XRW = ["X-Requested-With", "eval"] as const;
 
   console.log(`mode: ${live ? `live (${config.CLAUDE_MODEL})` : "retrieval-only (no ANTHROPIC_API_KEY)"}`);
-  await agent.post("/auth/signup").set(...XRW).send({ email: `eval-${Date.now()}@example.test`, password: `eval-${crypto.randomUUID()}` }).expect(201);
+  await agent.post("/auth/signup").set(...XRW).send({ email: `eval-${Date.now()}@example.test`, password: `Eval-${crypto.randomUUID()}!` }).expect(201);
 
   // ---------------------------------------------------------------- ingest
   const t0 = Date.now();

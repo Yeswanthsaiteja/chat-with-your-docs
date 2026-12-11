@@ -44,11 +44,11 @@ Each trade-off, what was chosen, and the alternatives rejected. Newest last.
 ## D7. Opaque server-side sessions, not JWTs
 - **Chosen:** a 256-bit random token in an `HttpOnly; SameSite=Lax` cookie. Only its sha256 is stored in `sessions`.
   - Logout deletes the row, so a copied cookie stops working immediately. This is tested.
-  - Sliding expiry: 7 days, refreshed at most once an hour.
+  - Sliding expiry, refreshed at most once an hour. Lifetimes changed in D40 (30 days with "Keep me signed in", 12 hours without).
 - **Rejected:** JWTs. They can't be revoked without a denylist, which is a session table anyway, and they tempt putting claims in the browser.
 
 ## D8. Password handling
-- **Chosen:** argon2id with OWASP's baseline (19 MiB, t=2, p=1). The only rule is length: 10–256 characters. The cap stops hash-DoS.
+- **Chosen:** argon2id with OWASP's baseline (19 MiB, t=2, p=1). Originally the only rule was length (10–256 characters); D40 adds composition rules. The cap stops hash-DoS.
 - **Unknown emails:** login still runs a dummy argon2 verify and returns the same 401 body, so neither timing nor message reveals whether an account exists.
 - **Accepted trade-off:** signup returns 409 "email already exists". That does reveal account existence, but hiding it requires an email-verification flow, which is out of scope. Signup is rate-limited per IP.
 
@@ -414,3 +414,30 @@ The first live eval (Sonnet 5.5, 27/29) failed R07, "Why is the Bergen dry dock 
 **Measured:** live eval 28/29 (R07 now passes), citations 18/18 correct, not-found recall 10/10, no injected text. R11 (the glossary definition of utilisation) is still a retrieval miss.
 
 **Known gaps:** a note longer than 300 characters, or one the PDF extractor merges into the following paragraph, stays in the text chunk.
+
+## D40. Password rules, confirmation, "Keep me signed in", change password
+
+D8 followed NIST 800-63B: length only, no composition rules. The product owner asked for the familiar rules instead (uppercase, symbol, retype the password, remember me), so sign-up is now stricter than NIST recommends.
+
+**Password rules** (sign-up and change password; one list in `packages/shared`, used by the API and the live checklist on the page, so they can't disagree):
+- at least 10 characters (max 256, checked before anything else);
+- an uppercase letter, a lowercase letter, a number and a symbol (Unicode classes, so "É" counts);
+- no common base such as "password" or "qwerty", however decorated;
+- not containing the name part of the email.
+
+Login does not apply these rules: accounts created before them must still be able to sign in, and a password that breaks them is just a wrong password.
+
+**Confirm password** is checked only in the browser. It protects against typos; the server has nothing to compare it with.
+
+**"Keep me signed in"**, off by default:
+- off: the cookie has no Max-Age, so it ends when the browser closes, and the server-side session expires after 12 idle hours (`SESSION_SHORT_TTL_HOURS`);
+- on: a 30-day cookie and a 30-day sliding server-side session (`SESSION_TTL_DAYS`).
+
+The choice is stored per session (`sessions.remember`, migration 0003), so refreshing a session never turns a short one into a long one. Sessions from before the migration count as remembered, which is what they were.
+
+**Change password** (Settings) needs the current password, applies the same rules, must differ from the current one, and deletes every other session of the user. Rate-limited per account like account deletion.
+
+**Rejected / out of scope:** a breach-list lookup (Have I Been Pwned) would beat composition rules, but sends a hash prefix to a third party; password reset and email verification need an email provider (README, "Not done").
+
+**Tests:** `passwords.test.ts` covers each rule, the email-name rule, the length cap, a legacy account logging in with a weak password, both cookie kinds and their server-side lifetimes, sliding refresh by session kind, and change password (wrong current, weak new, same as old, other sessions revoked, other users untouched).
+

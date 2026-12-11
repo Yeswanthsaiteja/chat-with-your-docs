@@ -19,7 +19,7 @@ pnpm demo:docs                  # writes the demo documents to ./demo-docs
 | `product-pricing.md` and `v2/product-pricing.md` | a price list, then its second version |
 | `supplier-terms.md` | a contract with a prompt injection hidden in it |
 
-Open http://localhost:3000 and create an account.
+Open http://localhost:3000 and create an account. The password needs 10+ characters with an uppercase letter, a number and a symbol; the checklist ticks them off as you type, and you retype it to confirm.
 
 Without an API key, steps 1, 3, 4 and 6 still work up to the point where a question is asked, and the answer is a clear "no working API key" message.
 

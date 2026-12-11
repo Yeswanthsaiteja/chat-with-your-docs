@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { UserDto } from "@app/shared";
+import { ChangePasswordForm } from "@/components/ChangePasswordForm";
 import { DeleteAccountForm } from "@/components/DeleteAccountForm";
 import { apiFetch } from "@/lib/api";
 
@@ -33,6 +34,10 @@ export default function SettingsPage() {
         <p className="text-sm text-zinc-600">
           Signed in as <strong className="break-all">{user.email}</strong>
         </p>
+      </section>
+      <section className="space-y-3 rounded-lg border border-zinc-200 p-4">
+        <h2 className="font-medium">Change password</h2>
+        <ChangePasswordForm email={user.email} />
       </section>
       <section className="space-y-3 rounded-lg border border-red-200 p-4">
         <h2 className="font-medium text-red-700">Delete account</h2>

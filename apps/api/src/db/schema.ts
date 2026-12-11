@@ -22,6 +22,7 @@ export interface SessionsTable {
   created_at: GeneratedTs;
   last_seen_at: GeneratedTs;
   expires_at: Timestamp;
+  remember: Generated<boolean>;
 }
 
 export interface DocumentsTable {

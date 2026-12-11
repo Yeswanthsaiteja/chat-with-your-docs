@@ -22,7 +22,7 @@ export function requireAuth(db: Db, config: Config): RequestHandler {
       const userId = await userIdForToken(db, token);
       if (!userId || !token) return next(unauthorized());
       req.userId = userId;
-      await withUser(db, userId, (tx) => touchSession(tx, token, config.SESSION_TTL_DAYS));
+      await withUser(db, userId, (tx) => touchSession(tx, token, config));
       next();
     } catch (err) {
       next(err);

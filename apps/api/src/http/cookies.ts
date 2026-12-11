@@ -21,12 +21,16 @@ export function readCookie(req: Request, name: string): string | undefined {
   return undefined;
 }
 
-export function sessionCookieOptions(config: Config): CookieOptions {
-  return {
+/**
+ * Without "remember", the cookie has no Max-Age, so the browser drops it when it
+ * closes; the server-side session also expires after SESSION_SHORT_TTL_HOURS idle.
+ */
+export function sessionCookieOptions(config: Config, remember = true): CookieOptions {
+  const base: CookieOptions = {
     httpOnly: true, // not readable by JS, so an XSS can't steal it
     sameSite: "lax", // not sent on cross-site POST/fetch, which is the CSRF baseline
     secure: config.COOKIE_SECURE,
     path: "/",
-    maxAge: config.SESSION_TTL_DAYS * 24 * 60 * 60 * 1000,
   };
+  return remember ? { ...base, maxAge: config.SESSION_TTL_DAYS * 24 * 60 * 60 * 1000 } : base;
 }

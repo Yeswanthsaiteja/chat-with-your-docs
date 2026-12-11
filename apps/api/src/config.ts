@@ -23,7 +23,10 @@ const Env = z.object({
     .default("false")
     .transform((v) => v === "true"),
 
-  SESSION_TTL_DAYS: z.coerce.number().int().positive().default(7),
+  // "Keep me signed in" sessions slide for this many days of inactivity...
+  SESSION_TTL_DAYS: z.coerce.number().int().positive().default(30),
+  // ...the others for this many hours, with a cookie that ends when the browser closes.
+  SESSION_SHORT_TTL_HOURS: z.coerce.number().int().positive().default(12),
 
   // Rate limits (requests per window). In-memory store: correct for one API instance.
   RL_LOGIN_PER_IP_15M: z.coerce.number().int().positive().default(50),

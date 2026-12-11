@@ -32,21 +32,83 @@ export const Email = z
   .max(254)
   .pipe(z.email({ message: "Enter a valid email address" }));
 
-/**
- * Length is the only composition rule (NIST 800-63B). The upper bound stops
- * someone from making the server hash megabytes of "password".
- */
-export const Password = z
-  .string()
-  .min(10, { message: "Password must be at least 10 characters" })
-  .max(256, { message: "Password must be at most 256 characters" });
+export const PASSWORD_MIN = 10;
+export const PASSWORD_MAX = 256;
 
-export const SignupRequest = z.object({ email: Email, password: Password }).strict();
+// Bases that turn up in breach lists however they are decorated ("Password123!").
+const COMMON_BASES = ["password", "passw0rd", "qwerty", "letmein", "welcome", "admin", "iloveyou", "123456", "abc123", "monkey", "dragon"];
+
+/**
+ * Sign-up password rules. The web app shows them as a live checklist and the
+ * API enforces the same list, so the two can never disagree.
+ * Unicode classes, so "É" counts as an uppercase letter and "7" in any script as a number.
+ */
+export const PASSWORD_RULES = [
+  { id: "length", label: `At least ${PASSWORD_MIN} characters`, message: `Password must be at least ${PASSWORD_MIN} characters`, test: (p: string) => [...p].length >= PASSWORD_MIN },
+  { id: "upper", label: "An uppercase letter (A–Z)", message: "Password needs an uppercase letter", test: (p: string) => /\p{Lu}/u.test(p) },
+  { id: "lower", label: "A lowercase letter (a–z)", message: "Password needs a lowercase letter", test: (p: string) => /\p{Ll}/u.test(p) },
+  { id: "number", label: "A number (0–9)", message: "Password needs a number", test: (p: string) => /\p{Nd}/u.test(p) },
+  { id: "symbol", label: "A symbol, such as ! ? # @ or a space", message: "Password needs a symbol", test: (p: string) => /[^\p{L}\p{N}]/u.test(p) },
+  {
+    id: "common",
+    label: "Not a common password like \"Password1!\"",
+    message: "Password is too common; avoid words like \"password\" or \"qwerty\"",
+    test: (p: string) => !COMMON_BASES.some((w) => p.toLowerCase().includes(w)),
+  },
+] as const;
+
+export type PasswordRuleId = (typeof PASSWORD_RULES)[number]["id"];
+
+/** The part of an email before "@", if it is long enough to be worth checking for. */
+function emailName(email: string | undefined): string | null {
+  const name = email?.trim().toLowerCase().split("@")[0] ?? "";
+  return name.length >= 3 ? name : null;
+}
+
+/** True when the password contains the name part of the email ("jane" in "jane@x.com"). */
+export function passwordContainsEmail(password: string, email: string | undefined): boolean {
+  const name = emailName(email);
+  return name !== null && password.toLowerCase().includes(name);
+}
+
+/** Messages for every rule the password breaks; empty when it is acceptable. */
+export function passwordProblems(password: string, email?: string): string[] {
+  // Checked first, so an oversized input is rejected before any regex runs over it.
+  if (password.length > PASSWORD_MAX * 4 || [...password].length > PASSWORD_MAX) return [`Password must be at most ${PASSWORD_MAX} characters`];
+  const out: string[] = PASSWORD_RULES.filter((r) => !r.test(password)).map((r) => r.message);
+  if (passwordContainsEmail(password, email)) out.push("Password must not contain your email name");
+  return out;
+}
+
+/** A new password: every rule above. The upper bound stops someone making the server hash megabytes. */
+export const Password = z.string().superRefine((p, ctx) => {
+  for (const message of passwordProblems(p)) ctx.addIssue({ code: "custom", message });
+});
+
+/** "Keep me signed in": a long-lived session; otherwise the session ends when the browser closes. */
+const Remember = z.boolean().default(false);
+
+export const SignupRequest = z
+  .object({ email: Email, password: Password, remember: Remember })
+  .strict()
+  .superRefine((b, ctx) => {
+    if (passwordContainsEmail(b.password, b.email)) {
+      ctx.addIssue({ code: "custom", path: ["password"], message: "Password must not contain your email name" });
+    }
+  });
 export type SignupRequest = z.infer<typeof SignupRequest>;
 
-// Login doesn't enforce the signup length rule: a wrong-length password is just a wrong password.
-export const LoginRequest = z.object({ email: Email, password: z.string().min(1).max(256) }).strict();
+// Login doesn't enforce the sign-up rules: older accounts may predate them, and a
+// password that breaks them is just a wrong password.
+export const LoginRequest = z.object({ email: Email, password: z.string().min(1).max(PASSWORD_MAX), remember: Remember }).strict();
 export type LoginRequest = z.infer<typeof LoginRequest>;
+
+/** Changing the password needs the current one, so an open session alone can't take over the account. */
+export const ChangePasswordRequest = z
+  .object({ currentPassword: z.string().min(1).max(PASSWORD_MAX), newPassword: Password })
+  .strict()
+  .refine((b) => b.currentPassword !== b.newPassword, { path: ["newPassword"], message: "The new password must be different from the current one" });
+export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequest>;
 
 /** Deleting the account needs the password again, so a stolen or forgotten-open session can't do it alone. */
 export const DeleteAccountRequest = z.object({ password: z.string().min(1).max(256) }).strict();

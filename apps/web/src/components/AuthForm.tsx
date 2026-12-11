@@ -4,11 +4,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { errorMessage, postJson } from "@/lib/api";
+import { MatchHint, newPasswordError, PasswordChecklist, PasswordInput } from "./PasswordFields";
 
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [remember, setRemember] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const isSignup = mode === "signup";
@@ -17,10 +20,17 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
-    setBusy(true);
     setError(null);
+    if (!email.trim()) return setError("Enter your email address");
+    if (!password) return setError("Enter your password");
+    if (isSignup) {
+      // Same rules as the API, checked here first so the user gets instant feedback.
+      const problem = newPasswordError(password, confirm, email);
+      if (problem) return setError(problem);
+    }
+    setBusy(true);
     try {
-      const res = await postJson(isSignup ? "/auth/signup" : "/auth/login", { email, password });
+      const res = await postJson(isSignup ? "/auth/signup" : "/auth/login", { email, password, remember });
       if (!res.ok) {
         setError(await errorMessage(res));
         return;
@@ -34,7 +44,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-4">
+    <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-4 py-8">
       <h1 className="text-2xl font-semibold">{isSignup ? "Create your account" : "Sign in"}</h1>
       <p className="mt-1 text-sm text-zinc-600">
         {isSignup ? "Your documents are private to your account." : "Welcome back."}
@@ -56,19 +66,42 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
             className="mt-1 w-full rounded-md border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900"
           />
         </label>
-        <label className="block">
-          <span className="text-sm font-medium">Password</span>
-          <input
-            type="password"
-            autoComplete={isSignup ? "new-password" : "current-password"}
-            required
-            minLength={isSignup ? 10 : undefined}
+
+        <div>
+          <PasswordInput
+            label="Password"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="mt-1 w-full rounded-md border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900"
+            onChange={setPassword}
+            autoComplete={isSignup ? "new-password" : "current-password"}
+            describedBy={isSignup ? "pw-rules" : undefined}
           />
-          {isSignup && <span className="mt-1 block text-xs text-zinc-500">At least 10 characters.</span>}
+          {isSignup && <PasswordChecklist id="pw-rules" password={password} email={email} />}
+        </div>
+
+        {isSignup && (
+          <div>
+            <PasswordInput
+              label="Confirm password"
+              value={confirm}
+              onChange={setConfirm}
+              autoComplete="new-password"
+              describedBy="pw-match"
+              invalid={confirm.length > 0 && confirm !== password}
+            />
+            <MatchHint id="pw-match" password={password} confirm={confirm} />
+          </div>
+        )}
+
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="mt-0.5 h-4 w-4 accent-zinc-900" />
+          <span>
+            Keep me signed in
+            <span className="block text-xs text-zinc-500">
+              {remember ? "For 30 days on this device. Don't use on a shared computer." : "You'll be signed out when you close the browser."}
+            </span>
+          </span>
         </label>
+
         {error && (
           <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
             {error}

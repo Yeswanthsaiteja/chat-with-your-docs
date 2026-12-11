@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { sql } from "kysely";
 import { rateLimit } from "express-rate-limit";
-import { DeleteAccountRequest, LoginRequest, SignupRequest, type AuthResponse } from "@app/shared";
+import { ChangePasswordRequest, DeleteAccountRequest, LoginRequest, passwordContainsEmail, SignupRequest, type AuthResponse } from "@app/shared";
 import { requireAuth, currentUserId } from "../auth/middleware.js";
 import { hashPassword, verifyPassword } from "../auth/passwords.js";
-import { createSession, hashToken, userIdForToken } from "../auth/sessions.js";
+import { createSession, hashToken, revokeOtherSessions, userIdForToken } from "../auth/sessions.js";
 import type { Config } from "../config.js";
 import { withUser, type Db } from "../db/client.js";
 import { deleteAccount } from "../documents/delete.js";
@@ -27,7 +27,8 @@ export function authRouter(db: Db, config: Config, blobs: BlobStore): Router {
     loginPerEmail: config.RL_LOGIN_PER_EMAIL_15M,
     signupPerIp: config.RL_SIGNUP_PER_IP_1H,
   });
-  const cookieOpts = sessionCookieOptions(config);
+  // Clearing must match the cookie's attributes except Max-Age.
+  const { maxAge: _maxAge, ...clearOpts } = sessionCookieOptions(config);
 
   r.post("/signup", limits.signupPerIp, async (req, res) => {
     const body = parse(SignupRequest, req.body);
@@ -41,7 +42,7 @@ export function authRouter(db: Db, config: Config, blobs: BlobStore): Router {
     try {
       token = await withUser(db, userId, async (tx) => {
         await tx.insertInto("users").values({ id: userId, email: body.email, password_hash: passwordHash }).execute();
-        return createSession(tx, userId, config.SESSION_TTL_DAYS);
+        return createSession(tx, userId, config, body.remember);
       });
     } catch (err) {
       // Lost a race with a concurrent signup for the same email.
@@ -49,7 +50,7 @@ export function authRouter(db: Db, config: Config, blobs: BlobStore): Router {
       throw err;
     }
 
-    res.cookie(SESSION_COOKIE, token, cookieOpts);
+    res.cookie(SESSION_COOKIE, token, sessionCookieOptions(config, body.remember));
     const out: AuthResponse = { user: { id: userId, email: body.email } };
     res.status(201).json(out);
   });
@@ -64,8 +65,8 @@ export function authRouter(db: Db, config: Config, blobs: BlobStore): Router {
     const ok = await verifyPassword(found?.password_hash, body.password);
     if (!found || !ok) throw INVALID_LOGIN();
 
-    const token = await withUser(db, found.id, (tx) => createSession(tx, found.id, config.SESSION_TTL_DAYS));
-    res.cookie(SESSION_COOKIE, token, cookieOpts);
+    const token = await withUser(db, found.id, (tx) => createSession(tx, found.id, config, body.remember));
+    res.cookie(SESSION_COOKIE, token, sessionCookieOptions(config, body.remember));
     const out: AuthResponse = { user: { id: found.id, email: body.email } };
     res.json(out);
   });
@@ -77,13 +78,12 @@ export function authRouter(db: Db, config: Config, blobs: BlobStore): Router {
       // Server-side revocation: the old cookie value is useless even if it was copied.
       await withUser(db, userId, (tx) => tx.deleteFrom("sessions").where("token_hash", "=", hashToken(token)).execute());
     }
-    const { maxAge: _maxAge, ...clearOpts } = cookieOpts;
     res.clearCookie(SESSION_COOKIE, clearOpts);
     res.status(204).end();
   });
 
-  // Password attempts on this route are limited per account, like login.
-  const deleteLimiter = rateLimit({
+  // Password attempts on these routes are limited per account, like login.
+  const perUserPasswordLimiter = () => rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 5,
     keyGenerator: (req) => `user:${req.userId}`,
@@ -94,8 +94,36 @@ export function authRouter(db: Db, config: Config, blobs: BlobStore): Router {
     },
   });
 
+  /**
+   * Changes the password. Needs the current one, and signs out every other session,
+   * so someone holding an old cookie or the old password is locked out.
+   */
+  r.post("/password", requireAuth(db, config), perUserPasswordLimiter(), async (req, res) => {
+    const userId = currentUserId(req);
+    const body = parse(ChangePasswordRequest, req.body);
+    const user = await withUser(db, userId, (tx) =>
+      tx.selectFrom("users").select(["email", "password_hash"]).where("id", "=", userId).executeTakeFirst(),
+    );
+    if (!user) throw unauthorized();
+    if (!(await verifyPassword(user.password_hash, body.currentPassword))) {
+      throw new HttpError(403, "wrong_password", "Your current password is incorrect");
+    }
+    if (passwordContainsEmail(body.newPassword, user.email)) {
+      throw new HttpError(400, "invalid_request", "Password must not contain your email name", {
+        fields: [{ path: "newPassword", message: "Password must not contain your email name" }],
+      });
+    }
+    const hash = await hashPassword(body.newPassword);
+    await withUser(db, userId, async (tx) => {
+      await tx.updateTable("users").set({ password_hash: hash }).where("id", "=", userId).execute();
+      await revokeOtherSessions(tx, userId, readCookie(req, SESSION_COOKIE));
+    });
+    logger.info("password changed");
+    res.status(204).end();
+  });
+
   /** Deletes the account and everything in it, then signs out. Irreversible. */
-  r.delete("/account", requireAuth(db, config), deleteLimiter, async (req, res) => {
+  r.delete("/account", requireAuth(db, config), perUserPasswordLimiter(), async (req, res) => {
     const userId = currentUserId(req);
     const body = parse(DeleteAccountRequest, req.body);
     const hash = await withUser(db, userId, (tx) => tx.selectFrom("users").select("password_hash").where("id", "=", userId).executeTakeFirst());
@@ -107,7 +135,6 @@ export function authRouter(db: Db, config: Config, blobs: BlobStore): Router {
       .then(() => blobs.removeOwner(userId))
       .catch((err: unknown) => logger.warn({ err: (err as Error).name }, "blob deletion deferred to worker"));
     logger.info({ blobs: out.blobs }, "account deleted");
-    const { maxAge: _maxAge, ...clearOpts } = cookieOpts;
     res.clearCookie(SESSION_COOKIE, clearOpts);
     res.status(204).end();
   });

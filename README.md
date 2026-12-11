@@ -60,6 +60,7 @@ Tests: `citations.test.ts`, `retrieval.test.ts`.
 - **Postgres row-level security is the boundary**, not route handlers. Every tenant table (documents, versions, chunks, embeddings, conversations, messages, claims, citations, sessions, usage) has `ENABLE` + `FORCE ROW LEVEL SECURITY` and a `tenant_isolation` policy. The API and worker connect as `app_user`, which isn't the owner and has no `BYPASSRLS`. Every query runs in `withUser(...)`, which sets `app.user_id` for that transaction only. Queries still filter by `user_id` as a second layer.
 - **Another user's data returns 404**, never 403, including guessed ids.
 - **Auth:** argon2id, opaque server-side sessions (only the token's hash is stored), `HttpOnly` + `SameSite=Lax` cookies, rate limits on signup, login, upload and chat.
+- **Passwords and sessions (D40):** sign-up needs 10+ characters with an uppercase letter, a lowercase letter, a number and a symbol, no common base like "password", and not the email name. The page shows the same rules as a live checklist, a show/hide toggle and a retype field. "Keep me signed in" gives a 30-day session; without it the cookie ends with the browser and the session after 12 idle hours. Settings has change password, which signs out every other device.
 - **Requests:** every body, param and query is validated with zod; malformed UUIDs return 404. Mutating requests need an allowed `Origin` and an `X-Requested-With` header (CSRF). CORS allows exactly one origin. Helmet on the API, and a per-request nonce-based Content-Security-Policy on the web app.
 - **Logs** carry ids, counts, timings and error classes, never document text, questions, quotes, cookies or secrets.
 
@@ -134,7 +135,7 @@ The browser calls the API directly with credentials, rather than through a Next.
 
 ## Decisions
 
-Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D39). The ones I'd defend hardest:
+Every trade-off, with the alternatives I rejected, is in **[DECISIONS.md](DECISIONS.md)** (D1–D40). The ones I'd defend hardest:
 
 1. **The answer is the verified claims** (plan §1, D22). A model's prose can't be checked. A list of quoted claims can, and anything that fails the check simply isn't shown.
 2. **Row-level security as the privacy boundary** (D3). One forgotten `WHERE` in a handler returns nothing instead of someone else's data.
@@ -155,7 +156,7 @@ docker compose --profile test run --rm test
 
 This runs the API suite in Docker against a fresh `docchat_test` database. Locally, with the compose `db` running: `pnpm test`. `pnpm typecheck` checks all packages.
 
-**Current result: 175 passed** across 14 files with `ANTHROPIC_API_KEY` set. Without a key, the one live-model injection test is skipped (174 passed, 1 skipped).
+**Current result: 195 tests across 15 files.** Without `ANTHROPIC_API_KEY`, the one live-model injection test is skipped (194 passed, 1 skipped); with a key it runs too.
 
 The tests run against real Postgres and the real embedding model, because retrieval and RLS behaviour is what's being tested. Only the LLM is faked: a scripted model that can return any JSON, including malicious output.
 
@@ -164,6 +165,7 @@ The tests run against real Postgres and the real embedding model, because retrie
 | `citations` | verification rules, the relevance gate, the daily token budget, model errors and refusals |
 | `rls` | direct SQL as `app_user`: zero cross-tenant rows, no context sees nothing, no cross-tenant writes |
 | `auth` | signup, login, sessions, rate limits, CSRF, CORS |
+| `passwords` | password rules, "Keep me signed in" lifetimes, change password |
 | `upload` | magic bytes, size and page limits, zip bombs, malformed files, duplicates, new-version detection |
 | `parsing`, `chunking`, `ingest`, `queue` | tables, headers/footers, scanned PDFs, chunk shape, the job queue and retries |
 | `retrieval` | hybrid search, exact figures, split-table stitching, per-user isolation |
