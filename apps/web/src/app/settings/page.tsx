@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { UserDto } from "@app/shared";
 import { ActiveSessions } from "@/components/ActiveSessions";
+import { AppearanceSetting } from "@/components/AppearanceSetting";
 import { ChangePasswordForm } from "@/components/ChangePasswordForm";
 import { DeleteAccountForm } from "@/components/DeleteAccountForm";
 import { BrandMark, LoadingScreen } from "@/components/ui";
@@ -41,6 +42,10 @@ export default function SettingsPage() {
         <p className="text-sm text-zinc-600">
           Signed in as <strong className="break-all">{user.email}</strong>
         </p>
+      </section>
+      <section className="card space-y-3 p-5">
+        <h2 className="font-medium">Appearance</h2>
+        <AppearanceSetting />
       </section>
       <section className="card space-y-3 p-5">
         <h2 className="font-medium">Change password</h2>
