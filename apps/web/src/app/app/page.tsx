@@ -8,7 +8,7 @@ import { ChatPanel } from "@/components/ChatPanel";
 import { CitationPanel } from "@/components/CitationPanel";
 import { ConversationList } from "@/components/ConversationList";
 import { DocumentsPanel } from "@/components/DocumentsPanel";
-import { apiFetch, postJson } from "@/lib/api";
+import { apiFetch, errorMessage, postJson } from "@/lib/api";
 
 /**
  * Signed-in shell: conversations + documents on the left, chat in the middle,
@@ -73,6 +73,27 @@ export default function AppPage() {
     }
   }
 
+  async function renameConversation(id: string, title: string): Promise<string | null> {
+    try {
+      const r = await apiFetch(`/conversations/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      if (r.status === 404) {
+        void loadConversations();
+        return "This conversation no longer exists.";
+      }
+      if (!r.ok) return await errorMessage(r);
+      const { conversation } = (await r.json()) as { conversation: ConversationDto };
+      // The API bumps updated_at, so the renamed conversation moves to the top, as the server would order it.
+      setConversations((cs) => [conversation, ...(cs ?? []).filter((c) => c.id !== id)]);
+      return null;
+    } catch {
+      return "Couldn't reach the server. The name wasn't changed.";
+    }
+  }
+
   async function logout() {
     await apiFetch("/auth/logout", { method: "POST" }).catch(() => {});
     router.replace("/login");
@@ -130,6 +151,7 @@ export default function AppPage() {
               }}
               onNew={newConversation}
               onDelete={deleteConversation}
+              onRename={renameConversation}
             />
           )}
           <DocumentsPanel onDocuments={setDocuments} />
@@ -142,6 +164,7 @@ export default function AppPage() {
               documents={documents}
               onOpenCitation={setCitationId}
               onChanged={loadConversations}
+              title={conversations?.find((c) => c.id === activeId)?.title}
             />
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">

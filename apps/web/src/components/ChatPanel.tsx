@@ -18,9 +18,11 @@ interface Props {
   documents: DocumentDto[];
   onOpenCitation: (citationId: string) => void;
   onChanged: () => void;
+  /** The title as the conversation list knows it, so a rename shows here without a reload. */
+  title?: string;
 }
 
-export function ChatPanel({ conversationId, documents, onOpenCitation, onChanged }: Props) {
+export function ChatPanel({ conversationId, documents, onOpenCitation, onChanged, title: listTitle }: Props) {
   const [detail, setDetail] = useState<ConversationDetailDto | null>(null);
   const [question, setQuestion] = useState("");
   const [pending, setPending] = useState<{ question: string; stage: ChatStage | null } | null>(null);
@@ -95,8 +97,8 @@ export function ChatPanel({ conversationId, documents, onOpenCitation, onChanged
   return (
     <section className="flex h-full min-h-0 flex-col">
       <div className="flex items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3">
-        <h2 className="truncate font-medium" title={detail.conversation.title}>
-          {detail.conversation.title}
+        <h2 className="truncate font-medium" title={listTitle ?? detail.conversation.title}>
+          {listTitle ?? detail.conversation.title}
         </h2>
         <ScopePicker scope={scope} documents={documents} onChange={(ids) => void setScope(ids)} />
       </div>
