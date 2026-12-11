@@ -630,3 +630,19 @@ Every other "�" is left as it is, because a guessed character can make a wrong
 - E05 still fails on the support check's strictness (D47).
 - Ingestion of the eval set took 187 s (from 119 s), from the extra table chunks to embed.
 
+## D52. The vector arm's best match keeps a place among the passages
+
+E08 ("What was Canada's real GDP growth rate in 2022?") was answerable after D51 but still failed: the Canada row of Table B–61 never reached the model. Measured on the eval index:
+- The table chunk was the **#1 vector match** (cosine 0.75), but only #86 on words. "Real", "growth" and "rate" are spread across hundreds of chunks, and a table of figures has little text to score on.
+- The D47 exact arm boosted the 52 chunks that hold "GDP" and "2022". The table writes "real gross domestic product", so it got no boost.
+- RRF rewards chunks that do reasonably well in both arms, so chunks ranked 21st to 27th in meaning took all 8 places.
+
+**Change:** after fusion, the vector arm's #1 always gets one of the topK places, taking the last slot if it isn't already in. This only applies when topK is at least 4, so tiny topK settings (and the D47 test at topK 1) keep pure score order. The D47 exact arm is unchanged: R09's EBITDA chunk still ranks first.
+
+**Tests:** E08 in miniature (a growth-rates table among 40 "GDP … 2022" notes). It fails with the slot switched off and passes with it on. A second test checks that the count stays at topK when vector #1 is already in.
+
+**Live eval:**
+- E08 now passes, and the real PDF's expected passage was retrieved 8/8 (from 7/8). Overall 49/51, core 31/31.
+- The real PDF stays at 8/10 because E07 failed this run. Its passages are identical with and without the slot (checked by id). The model added "the table headings are garbled, so this column assignment is inferred" to a correct 7.9, and the support check dropped the hedged claim. That's run-to-run variance in the answer plus the check's strictness (D43), not retrieval. Table B–1's multi-row header is still garbled by the parser, which makes such hedges likely; that's the next parser issue.
+- E05 still fails on the support check, as before.
+
