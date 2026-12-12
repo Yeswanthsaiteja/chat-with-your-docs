@@ -2,6 +2,8 @@
 
 Sign up, upload PDF, Word, text or Markdown files, and ask questions about them. Every answer is a list of short statements. Each statement cites the document, version, page and the **exact quote** it came from, and the server has checked that quote against your own current documents before showing it. If nothing can be verified, the answer is "I couldn't find this in your documents".
 
+**Demo video:** [Watch the demo (Google Drive)](https://drive.google.com/file/d/1-gv7XtboxsoaHd0fcuN7Y8JImZCCv1iR/view?usp=sharing): a short demo, then the one decision I'd defend hardest.
+
 - [Run it](#run-it)
 - [The six requirements, and how each is met](#the-six-requirements-and-how-each-is-met)
 - [Architecture](#architecture)
